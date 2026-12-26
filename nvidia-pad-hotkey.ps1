@@ -107,9 +107,11 @@ function Write-Log([string]$msg) {
 # ---------- 配置 ----------
 $configDefaults = [ordered]@{
     '说明'                 = '改完保存后，右键托盘图标 → 重新载入配置 即可生效，无需重启脚本。数值单位：毫秒 / 张 / 秒'
+    '当前配置'             = '默认'
     '启动时暂停'           = $true
     '截图方式'             = 'nvidia'
     '内置截图_程序名'      = ''
+    '截图提示音方案'       = 'shutter'
     '内置截图提示音'       = $true
     '内置截图提示音_文件'  = ''
     '截图_组合键'           = 'LB,RB,RS'
@@ -145,6 +147,8 @@ function Read-HotkeyConfig {
 }
 
 $cfg = Read-HotkeyConfig
+$script:activeProfile = [string]$cfg['当前配置']
+if (-not $script:activeProfile) { $script:activeProfile = '默认' }
 
 # 配置里的数字容错：写成 "600ms"、"６００"、留空、写成中文都不会让脚本崩，只会回退默认值
 function Get-IntCfg($value, [int]$fallback) {
@@ -218,9 +222,62 @@ $script:shotMode = [string]$cfg['截图方式']
 if ($script:shotMode -ne 'builtin') { $script:shotMode = 'nvidia' }
 # 内置截图用的子文件夹名；留空=自动识别前台程序
 $script:shotAppName = [string]$cfg['内置截图_程序名']
+
+# ---------- 截图提示音方案 ----------
+# key -> 显示名 + 音频文件；文件不存在时该方案会在界面里被隐藏
+$script:SoundPresets = [ordered]@{
+    'shutter' = @{ Label = '快门 · 相机咔嚓（默认）'; File = (Join-Path $PSScriptRoot 'shutter.wav') }
+    'notify'  = @{ Label = '通知 · Windows Notify';  File = 'C:\Windows\Media\Windows Notify.wav' }
+    'generic' = @{ Label = '系统 · 通用提示';         File = 'C:\Windows\Media\Windows Notify System Generic.wav' }
+    'ding'    = @{ Label = '叮 · 短促清亮';           File = 'C:\Windows\Media\ding.wav' }
+    'menu'    = @{ Label = '轻点 · 菜单命令';         File = 'C:\Windows\Media\Windows Menu Command.wav' }
+    'chimes'  = @{ Label = '风铃 · 轻柔';             File = 'C:\Windows\Media\chimes.wav' }
+    'custom'  = @{ Label = '自定义 wav 文件';         File = '' }
+    'off'     = @{ Label = '关闭音效';                File = '' }
+}
+
+function Get-SoundPresetKeys {
+    # 只返回本机可用的方案（保留 off / custom）
+    $keys = @()
+    foreach ($k in $script:SoundPresets.Keys) {
+        $f = $script:SoundPresets[$k].File
+        if ($k -eq 'off' -or $k -eq 'custom' -or ($f -and (Test-Path -LiteralPath $f))) { $keys += $k }
+    }
+    return $keys
+}
+
+function Resolve-SoundPath([string]$scheme, [string]$customFile) {
+    if (-not $scheme) { return $null }
+    if ($scheme -eq 'off') { return $null }
+    if ($scheme -eq 'custom') {
+        if ($customFile -and (Test-Path -LiteralPath $customFile)) { return $customFile }
+        $local = Join-Path $PSScriptRoot 'shutter.wav'
+        if (Test-Path -LiteralPath $local) { return $local }
+        return 'C:\Windows\Media\Windows Menu Command.wav'
+    }
+    if ($script:SoundPresets.Contains($scheme)) {
+        $f = $script:SoundPresets[$scheme].File
+        if ($f -and (Test-Path -LiteralPath $f)) { return $f }
+    }
+    # 未知方案 → 退回快门
+    $local = Join-Path $PSScriptRoot 'shutter.wav'
+    if (Test-Path -LiteralPath $local) { return $local }
+    return $null
+}
+
+function Get-ConfigSoundScheme($c) {
+    $scheme = [string]$c['截图提示音方案']
+    if ($scheme -and $script:SoundPresets.Contains($scheme)) { return $scheme }
+    # 兼容旧配置：没有「截图提示音方案」字段时，按旧的布尔 + 文件推断
+    if (-not (Get-BoolCfg $c['内置截图提示音'] $true)) { return 'off' }
+    if ([string]$c['内置截图提示音_文件']) { return 'custom' }
+    return 'shutter'
+}
+
 # 内置截图成功后的提示音
-$script:shotSound     = Get-BoolCfg $cfg['内置截图提示音'] $true
-$script:shotSoundFile = [string]$cfg['内置截图提示音_文件']
+$script:shotSoundScheme = Get-ConfigSoundScheme $cfg
+$script:shotSoundFile   = Resolve-SoundPath $script:shotSoundScheme ([string]$cfg['内置截图提示音_文件'])
+$script:shotSound       = [bool]$script:shotSoundFile
 
 # ---------- XInput / 键盘注入 ----------
 if (-not ('XInputPad' -as [type])) {
@@ -353,14 +410,9 @@ function Get-CaptureAppName {
     return 'Desktop'
 }
 
-function Play-ShotSound {
+function Play-SoundFile([string]$file) {
     try {
-        $file = $script:shotSoundFile
-        if (-not $file) {
-            $local = Join-Path $PSScriptRoot 'shutter.wav'
-            if (Test-Path -LiteralPath $local) { $file = $local }
-            else { $file = 'C:\Windows\Media\Windows Menu Command.wav' }
-        }
+        if (-not $file) { return }
         if (Test-Path -LiteralPath $file) {
             $pl = New-Object System.Media.SoundPlayer $file
             $pl.Play()          # 异步播放，不阻塞
@@ -370,6 +422,17 @@ function Play-ShotSound {
         }
     }
     catch { }
+}
+
+function Play-ShotSound {
+    if (-not $script:shotSound) { return }
+    Play-SoundFile $script:shotSoundFile
+}
+
+function Play-SoundPreview([string]$scheme, [string]$customFile) {
+    if ($scheme -eq 'off') { return }
+    $f = Resolve-SoundPath $scheme $customFile
+    if ($f) { Play-SoundFile $f }
 }
 
 function Save-ScreenshotBuiltin {
@@ -604,18 +667,279 @@ function Reload-HotkeyConfig {
         $m = [string]$c['截图方式']
         if ($m -eq 'builtin' -or $m -eq 'nvidia') { $script:shotMode = $m }
         $script:shotAppName = [string]$c['内置截图_程序名']
-        $script:shotSound     = Get-BoolCfg $c['内置截图提示音'] $true
-        $script:shotSoundFile = [string]$c['内置截图提示音_文件']
-        Write-Log ('配置已重新载入: 截图键 {0} / 录屏键 {1} / 截图方式 {2} / 截图间隔 {3}ms / 录屏间隔 {4}ms / 轮询 {5}ms' -f `
+        $script:shotSoundScheme = Get-ConfigSoundScheme $c
+        $script:shotSoundFile   = Resolve-SoundPath $script:shotSoundScheme ([string]$c['内置截图提示音_文件'])
+        $script:shotSound       = [bool]$script:shotSoundFile
+        $script:activeProfile   = [string]$c['当前配置']
+        if (-not $script:activeProfile) { $script:activeProfile = '默认' }
+        Write-Log ('配置已重新载入: 方案「{9}」/ 截图键 {0} / 录屏键 {1} / 截图方式 {2} / 截图间隔 {3}ms / 录屏间隔 {4}ms / 轮询 {5}ms / 音效 {6}' -f `
             (Format-Combo $bindings[0].Parts), (Format-Combo $bindings[1].Parts), `
-            $script:shotMode, $bindings[0].Cooldown, $bindings[1].Cooldown, $timer.Interval)
+            $script:shotMode, $bindings[0].Cooldown, $bindings[1].Cooldown, $timer.Interval, $script:shotSoundScheme, '', '', $script:activeProfile)
     }
     catch {
         Write-Log ("重新载入配置失败（已保留原设置）: " + $_.Exception.Message)
     }
 }
 
-# ---------- 组合键勾选小窗 ----------
+# ============================================================================
+#  界面层：配色与控件工厂 / 配置方案（Profiles） / 提示音 / 设置窗口
+# ============================================================================
+
+# ---------- 配色 ----------
+$script:Ui = @{
+    Bg         = [System.Drawing.Color]::FromArgb(242, 244, 247)
+    Card       = [System.Drawing.Color]::White
+    Ink        = [System.Drawing.Color]::FromArgb(31, 35, 40)
+    Muted      = [System.Drawing.Color]::FromArgb(107, 119, 133)
+    Accent     = [System.Drawing.Color]::FromArgb(46, 160, 67)
+    AccentDark = [System.Drawing.Color]::FromArgb(35, 134, 54)
+    AccentSoft = [System.Drawing.Color]::FromArgb(232, 245, 236)
+    Line       = [System.Drawing.Color]::FromArgb(221, 227, 234)
+    Danger     = [System.Drawing.Color]::FromArgb(198, 40, 40)
+    DangerSoft = [System.Drawing.Color]::FromArgb(253, 236, 236)
+    HeaderBg   = [System.Drawing.Color]::FromArgb(31, 41, 55)
+    HeaderSub  = [System.Drawing.Color]::FromArgb(154, 167, 180)
+}
+$script:UiFontName = 'Microsoft YaHei UI'
+
+function New-UiFont([double]$size, [bool]$bold = $false) {
+    $style = [System.Drawing.FontStyle]::Regular
+    if ($bold) { $style = [System.Drawing.FontStyle]::Bold }
+    return (New-Object System.Drawing.Font($script:UiFontName, $size, $style))
+}
+
+function New-UiLabel([string]$text, [int]$x, [int]$y, [int]$w, [int]$h, [double]$size = 9.5, [bool]$bold = $false, $color = $null) {
+    $l = New-Object System.Windows.Forms.Label
+    $l.Text = $text
+    $l.Location = New-Object System.Drawing.Point($x, $y)
+    $l.Size = New-Object System.Drawing.Size($w, $h)
+    $l.Font = New-UiFont $size $bold
+    if ($null -eq $color) { $color = $script:Ui.Ink }
+    $l.ForeColor = $color
+    $l.BackColor = [System.Drawing.Color]::Transparent
+    return $l
+}
+
+function New-UiButton([string]$text, [int]$w, [int]$h, [string]$kind = 'ghost') {
+    $b = New-Object System.Windows.Forms.Button
+    $b.Text = $text
+    $b.Width = $w
+    $b.Height = $h
+    $b.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $b.FlatAppearance.BorderSize = 0
+    $b.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $b.Font = New-UiFont 9.5 $true
+    $b.TabStop = $false
+    switch ($kind) {
+        'primary' {
+            $b.BackColor = $script:Ui.Accent
+            $b.ForeColor = [System.Drawing.Color]::White
+            $b.FlatAppearance.MouseOverBackColor = $script:Ui.AccentDark
+            $b.FlatAppearance.MouseDownBackColor = $script:Ui.AccentDark
+        }
+        'soft' {
+            $b.BackColor = $script:Ui.AccentSoft
+            $b.ForeColor = $script:Ui.AccentDark
+            $b.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(214, 238, 221)
+            $b.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(198, 230, 207)
+        }
+        'danger' {
+            $b.BackColor = $script:Ui.DangerSoft
+            $b.ForeColor = $script:Ui.Danger
+            $b.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(250, 220, 220)
+            $b.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(246, 205, 205)
+        }
+        default {
+            $b.BackColor = [System.Drawing.Color]::FromArgb(236, 240, 244)
+            $b.ForeColor = $script:Ui.Ink
+            $b.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(224, 230, 236)
+            $b.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(212, 220, 228)
+        }
+    }
+    return $b
+}
+
+function New-UiCard([int]$x, [int]$y, [int]$w, [int]$h) {
+    $p = New-Object System.Windows.Forms.Panel
+    $p.Location = New-Object System.Drawing.Point($x, $y)
+    $p.Size = New-Object System.Drawing.Size($w, $h)
+    $p.BackColor = $script:Ui.Card
+    $p.add_Paint({
+        param($s, $e)
+        $pen = New-Object System.Drawing.Pen $script:Ui.Line, 1
+        $e.Graphics.DrawRectangle($pen, 0, 0, ($s.Width - 1), ($s.Height - 1))
+        $pen.Dispose()
+    })
+    return $p
+}
+
+function New-UiNum([int]$v, [int]$min, [int]$max, [int]$inc) {
+    $n = New-Object System.Windows.Forms.NumericUpDown
+    $n.Minimum = $min
+    $n.Maximum = $max
+    $n.Increment = $inc
+    if ($v -lt $min) { $v = $min }
+    if ($v -gt $max) { $v = $max }
+    $n.Value = [decimal]$v
+    $n.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $n.Font = New-UiFont 9.5
+    $n.BackColor = [System.Drawing.Color]::White
+    return $n
+}
+
+# ---------- 配置方案（Profiles） ----------
+$script:ProfilesDir = Join-Path $PSScriptRoot 'profiles'
+
+function Write-JsonFile([string]$path, $obj) {
+    $dir = Split-Path -Path $path -Parent
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $json = $obj | ConvertTo-Json -Depth 5
+    [System.IO.File]::WriteAllText($path, $json, (New-Object System.Text.UTF8Encoding($true)))
+}
+
+function Get-ProfileFile([string]$name) { return (Join-Path $script:ProfilesDir ($name + '.json')) }
+
+function Initialize-Profiles {
+    if (-not (Test-Path -LiteralPath $script:ProfilesDir)) { New-Item -ItemType Directory -Force -Path $script:ProfilesDir | Out-Null }
+    $def = Get-ProfileFile '默认'
+    if (-not (Test-Path -LiteralPath $def)) {
+        $live = Read-HotkeyConfig
+        $copy = [ordered]@{}
+        foreach ($k in $configDefaults.Keys) { $copy[$k] = $live[$k] }
+        $copy['当前配置'] = '默认'
+        Write-JsonFile $def $copy
+    }
+}
+
+function Get-ProfileNames {
+    Initialize-Profiles
+    $names = @()
+    if (Test-Path -LiteralPath $script:ProfilesDir) {
+        $names = @(Get-ChildItem -LiteralPath $script:ProfilesDir -Filter '*.json' -File | ForEach-Object { $_.BaseName } | Sort-Object -Unique)
+    }
+    if ($names -notcontains '默认') { $names = @('默认') + $names }
+    return $names
+}
+
+function Test-ProfileName([string]$name, [string]$except = '') {
+    if (-not $name) { return '名称不能为空' }
+    $name = $name.Trim()
+    if ($name.Length -gt 20) { return '名称太长（最多 20 个字）' }
+    if ($name -match '[\\/:*?"<>|]') { return '名称里不能包含  \ / : * ? " < > |' }
+    if ($name -match '^\.+$') { return '名称不合法' }
+    if ($name -eq '默认') { return '「默认」是内置保留名' }
+    if ($name -ne $except) {
+        foreach ($n in (Get-ProfileNames)) { if ($n -ieq $name) { return "已存在同名配置「$n」" } }
+    }
+    return $null
+}
+
+# 把配置对象（含全部字段）写到档案文件 + 作为当前生效的 live 配置
+function Save-ConfigToProfile([string]$name, $cfgObj) {
+    $copy = [ordered]@{}
+    foreach ($k in $configDefaults.Keys) {
+        if ($null -ne $cfgObj[$k]) { $copy[$k] = $cfgObj[$k] } else { $copy[$k] = $configDefaults[$k] }
+    }
+    $copy['当前配置'] = $name
+    Write-JsonFile (Get-ProfileFile $name) $copy
+    Write-JsonFile $configPath $copy
+}
+
+function Switch-ToProfile([string]$name) {
+    $file = Get-ProfileFile $name
+    if (-not (Test-Path -LiteralPath $file)) { Write-Log "配置方案不存在: $file"; return $false }
+    try {
+        $raw = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+        $c = [ordered]@{}
+        foreach ($k in $configDefaults.Keys) {
+            $v = $raw.$k
+            if ($null -ne $v) { $c[$k] = $v } else { $c[$k] = $configDefaults[$k] }
+        }
+        $c['当前配置'] = $name
+        Write-JsonFile $configPath $c
+        Reload-HotkeyConfig
+        Write-Log ("已切换到配置方案「{0}」" -f $name)
+        return $true
+    }
+    catch {
+        Write-Log ("切换配置方案失败: " + $_.Exception.Message)
+        return $false
+    }
+}
+
+# 启动时确保档案目录与「默认」存在
+Initialize-Profiles
+
+# ---------- 名称输入小窗 ----------
+function Show-NameDialog([string]$title, [string]$prompt, [string]$initial, [string]$exceptName = '') {
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = $title
+    $d.StartPosition = 'CenterParent'
+    $d.FormBorderStyle = 'FixedDialog'
+    $d.MaximizeBox = $false
+    $d.MinimizeBox = $false
+    $d.TopMost = $true
+    $d.BackColor = $script:Ui.Bg
+    $d.Font = New-UiFont 9.5
+    $d.ClientSize = New-Object System.Drawing.Size(420, 196)
+
+    $lbl = New-UiLabel $prompt 24 22 372 24 10 $true
+    $d.Controls.Add($lbl)
+
+    $txt = New-Object System.Windows.Forms.TextBox
+    $txt.Location = New-Object System.Drawing.Point(24, 54)
+    $txt.Size = New-Object System.Drawing.Size(372, 30)
+    $txt.Font = New-UiFont 11
+    $txt.Text = $initial
+    $txt.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $d.Controls.Add($txt)
+
+    $err = New-UiLabel '' 24 90 372 20 8.5 $false $script:Ui.Danger
+    $d.Controls.Add($err)
+
+    $ok = New-UiButton '确定' 88 34 'primary'
+    $ok.Location = New-Object System.Drawing.Point(220, 148)
+    $d.Controls.Add($ok)
+
+    $cancel = New-UiButton '取消' 88 34 'ghost'
+    $cancel.Location = New-Object System.Drawing.Point(316, 148)
+    $d.Controls.Add($cancel)
+
+    $d.AcceptButton = $ok
+    $d.CancelButton = $cancel
+
+    $script:ndForm   = $d
+    $script:ndTxt    = $txt
+    $script:ndErr    = $err
+    $script:ndExcept = $exceptName
+    $script:ndResult = $null
+    $script:ndClosing = $false
+
+    $txt.add_TextChanged({ $script:ndErr.Text = '' })
+    $ok.add_Click({
+        $name = ([string]$script:ndTxt.Text).Trim()
+        $bad = Test-ProfileName $name $script:ndExcept
+        if ($bad) { $script:ndErr.Text = $bad; return }
+        $script:ndResult = $name
+        $script:ndClosing = $true
+        $script:ndForm.Close()
+    })
+    $cancel.add_Click({
+        $script:ndResult = $null
+        $script:ndClosing = $true
+        $script:ndForm.Close()
+    })
+    $d.add_FormClosing({
+        param($s, $e)
+        if (-not $script:ndClosing) { $script:ndResult = $null }
+    })
+
+    [void]$d.ShowDialog()
+    $d.Dispose()
+    return $script:ndResult
+}
+
+# ---------- 组合键勾选小窗（新样式） ----------
 function Show-ComboDialog([string]$title, [int[]]$current) {
     $d = New-Object System.Windows.Forms.Form
     $d.Text = $title
@@ -624,255 +948,610 @@ function Show-ComboDialog([string]$title, [int[]]$current) {
     $d.MaximizeBox = $false
     $d.MinimizeBox = $false
     $d.TopMost = $true
-    $d.ClientSize = New-Object System.Drawing.Size(430, 250)
+    $d.BackColor = $script:Ui.Bg
+    $d.Font = New-UiFont 9.5
+    $d.ClientSize = New-Object System.Drawing.Size(440, 300)
+
+    $card = New-UiCard 12 12 416 208
+    $d.Controls.Add($card)
+
+    $card.Controls.Add((New-UiLabel '按下这些键的组合时触发。选 2–4 个游戏里不会同时按到的键。' 16 10 384 22 8.5 $false $script:Ui.Muted))
 
     $boxes = @{}
     $i = 0
     foreach ($name in $script:ButtonOrder) {
         $cb = New-Object System.Windows.Forms.CheckBox
         $cb.Text = $name
-        $cb.Location = New-Object System.Drawing.Point((18 + ($i % 4) * 100), (16 + [math]::Floor($i / 4) * 32))
-        $cb.Size = New-Object System.Drawing.Size(92, 24)
+        $cb.Font = New-UiFont 9.5 $true
+        $cb.ForeColor = $script:Ui.Ink
+        $cb.BackColor = [System.Drawing.Color]::White
+        $cb.AutoSize = $false
+        $cb.Location = New-Object System.Drawing.Point((18 + ($i % 4) * 98), (46 + [math]::Floor($i / 4) * 38))
+        $cb.Size = New-Object System.Drawing.Size(86, 28)
         if ($current -contains $script:ButtonMap[$name]) { $cb.Checked = $true }
-        $d.Controls.Add($cb)
+        $card.Controls.Add($cb)
         $boxes[$name] = $cb
         $i++
     }
 
-    $hint = New-Object System.Windows.Forms.Label
-    $hint.Text = '选 2–4 个键。建议选游戏里不会同时按到的组合，避免副作用。'
-    $hint.Location = New-Object System.Drawing.Point(18, 156)
-    $hint.Size = New-Object System.Drawing.Size(396, 22)
-    $d.Controls.Add($hint)
-
-    $ok = New-Object System.Windows.Forms.Button
-    $ok.Text = '确定'
-    $ok.Location = New-Object System.Drawing.Point(232, 196)
-    $ok.Size = New-Object System.Drawing.Size(80, 30)
-    $ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
-
-    $cancel = New-Object System.Windows.Forms.Button
-    $cancel.Text = '取消'
-    $cancel.Location = New-Object System.Drawing.Point(324, 196)
-    $cancel.Size = New-Object System.Drawing.Size(80, 30)
-    $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
-
+    $ok = New-UiButton '确定' 96 34 'primary'
+    $ok.Location = New-Object System.Drawing.Point(224, 252)
     $d.Controls.Add($ok)
+
+    $cancel = New-UiButton '取消' 96 34 'ghost'
+    $cancel.Location = New-Object System.Drawing.Point(328, 252)
     $d.Controls.Add($cancel)
+
     $d.AcceptButton = $ok
     $d.CancelButton = $cancel
 
-    $result = $d.ShowDialog()
-    $picked = @()
-    foreach ($name in $script:ButtonOrder) {
-        if ($boxes[$name].Checked) { $picked += $script:ButtonMap[$name] }
-    }
-    $d.Dispose()
+    $script:cdBoxes = $boxes
+    $script:cdResult = $null
+    $script:cdWant = $false
 
-    if ($result -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
-    if ($picked.Count -lt 2 -or $picked.Count -gt 4) {
-        [void][System.Windows.Forms.MessageBox]::Show('请选择 2–4 个按键。', '提示', 'OK', 'Warning')
-        return $null
-    }
-    return $picked
+    $ok.add_Click({
+        $picked = @()
+        foreach ($name in $script:ButtonOrder) {
+            if ($script:cdBoxes[$name].Checked) { $picked += $script:ButtonMap[$name] }
+        }
+        if ($picked.Count -lt 2 -or $picked.Count -gt 4) {
+            [void][System.Windows.Forms.MessageBox]::Show('请选择 2–4 个按键。', '提示', 'OK', 'Warning')
+            return
+        }
+        $script:cdResult = $picked
+        $script:cdWant = $true
+        $script:cdForm.Close()
+    })
+    $cancel.add_Click({ $script:cdWant = $false; $script:cdForm.Close() })
+
+    $script:cdForm = $d
+    [void]$d.ShowDialog()
+    $d.Dispose()
+    if (-not $script:cdWant) { return $null }
+    return $script:cdResult
 }
 
-# ---------- 图形化设置窗口 ----------
+# ---------- 设置窗体与控件之间的读写 ----------
+function Get-FormConfig {
+    $scheme = ''
+    $i = $script:sfSound.SelectedIndex
+    if ($i -ge 0 -and $i -lt $script:sfSoundKeys.Count) { $scheme = $script:sfSoundKeys[$i] }
+    if (-not $scheme) { $scheme = 'shutter' }
+    $mode = 'nvidia'
+    if ($script:sfMode.SelectedIndex -eq 1) { $mode = 'builtin' }
+    $new = [ordered]@{
+        '说明'                 = '由设置界面生成。数值单位：毫秒 / 张 / 秒；截图方式：nvidia 或 builtin'
+        '当前配置'             = $script:sfActive
+        '启动时暂停'           = [bool]$script:sfPause.Checked
+        '截图方式'             = $mode
+        '截图_组合键'           = (Format-Combo $script:sfShotCombo)
+        '录制_组合键'           = (Format-Combo $script:sfRecCombo)
+        '内置截图_程序名'      = [string]$script:sfApp.Text
+        '截图提示音方案'       = $scheme
+        '内置截图提示音'       = ($scheme -ne 'off')
+        '内置截图提示音_文件'  = [string]$script:sfSoundFile.Text
+        '截图_最小间隔毫秒'    = [int]$script:sfShot.Value
+        '截图_突发保护_张数'   = [int]$script:sfMax.Value
+        '截图_突发保护_窗口秒' = [int]$script:sfWin.Value
+        '截图_突发保护_静默秒' = [int]$script:sfSilence.Value
+        '录屏_最小间隔毫秒'    = [int]$script:sfRec.Value
+        '轮询间隔毫秒'         = [int]$script:sfPoll.Value
+        '组合键_判定窗口毫秒'  = [int]$script:sfWindow.Value
+    }
+    return $new
+}
+
+function Set-FormFromConfig($c) {
+    $script:sfSuppress = $true
+    try {
+        $scheme = Get-ConfigSoundScheme $c
+        $sel = 0
+        for ($i = 0; $i -lt $script:sfSoundKeys.Count; $i++) {
+            if ($script:sfSoundKeys[$i] -eq $scheme) { $sel = $i }
+        }
+        $script:sfSound.SelectedIndex = $sel
+        if ([string]$c['截图方式'] -eq 'builtin') { $script:sfMode.SelectedIndex = 1 } else { $script:sfMode.SelectedIndex = 0 }
+        $script:sfShotCombo = Parse-Combo ([string]$c['截图_组合键']) @(0x0100, 0x0200, 0x0080)
+        $script:sfRecCombo  = Parse-Combo ([string]$c['录制_组合键']) @(0x0100, 0x0200, 0x0040)
+        $script:sfShotBtn.Text = Format-Combo $script:sfShotCombo
+        $script:sfRecBtn.Text  = Format-Combo $script:sfRecCombo
+        $script:sfApp.Text = [string]$c['内置截图_程序名']
+        $script:sfSoundFile.Text = [string]$c['内置截图提示音_文件']
+        $script:sfPause.Checked = [bool](Get-BoolCfg $c['启动时暂停'] $true)
+        $script:sfShot.Value    = [decimal](Get-IntCfg $c['截图_最小间隔毫秒']    $configDefaults['截图_最小间隔毫秒'])
+        $script:sfMax.Value     = [decimal](Get-IntCfg $c['截图_突发保护_张数']   $configDefaults['截图_突发保护_张数'])
+        $script:sfWin.Value     = [decimal](Get-IntCfg $c['截图_突发保护_窗口秒'] $configDefaults['截图_突发保护_窗口秒'])
+        $script:sfSilence.Value = [decimal](Get-IntCfg $c['截图_突发保护_静默秒'] $configDefaults['截图_突发保护_静默秒'])
+        $script:sfRec.Value     = [decimal](Get-IntCfg $c['录屏_最小间隔毫秒']    $configDefaults['录屏_最小间隔毫秒'])
+        $script:sfPoll.Value    = [decimal](Get-IntCfg $c['轮询间隔毫秒']         $configDefaults['轮询间隔毫秒'])
+        $script:sfWindow.Value  = [decimal](Get-IntCfg $c['组合键_判定窗口毫秒']  $configDefaults['组合键_判定窗口毫秒'])
+    }
+    finally { $script:sfSuppress = $false }
+    $script:sfBaseline = (Get-FormConfig | ConvertTo-Json -Compress)
+}
+
+function Refresh-ProfileList([string]$select = '') {
+    $script:sfSuppress = $true
+    try {
+        $script:sfList.Items.Clear()
+        foreach ($n in (Get-ProfileNames)) { [void]$script:sfList.Items.Add($n) }
+        $want = $select
+        if (-not $want) { $want = $script:sfActive }
+        $found = $false
+        for ($i = 0; $i -lt $script:sfList.Items.Count; $i++) {
+            if ([string]$script:sfList.Items[$i] -eq $want) { $script:sfList.SelectedIndex = $i; $found = $true; break }
+        }
+        if (-not $found -and $script:sfList.Items.Count -gt 0) { $script:sfList.SelectedIndex = 0 }
+    }
+    finally { $script:sfSuppress = $false }
+    if ($script:sfProfileBadge) { $script:sfProfileBadge.Text = '当前方案：' + $script:sfActive }
+}
+
+# ============================================================================
+#  设置窗口
+# ============================================================================
 function Show-SettingsForm {
+    Initialize-Profiles
     $c = Read-HotkeyConfig
+    $active = [string]$c['当前配置']
+    if (-not $active) { $active = '默认' }
 
     $frm = New-Object System.Windows.Forms.Form
-    $frm.Text = '截图/录屏热键 - 设置'
+    $frm.Text = '截图/录屏热键 · 设置'
     $frm.StartPosition = 'CenterScreen'
     $frm.FormBorderStyle = 'FixedDialog'
     $frm.MaximizeBox = $false
     $frm.MinimizeBox = $false
     $frm.TopMost = $true
+    $frm.BackColor = $script:Ui.Bg
+    $frm.Font = New-UiFont 9.5
+    $frm.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
+    $frm.ClientSize = New-Object System.Drawing.Size(900, 688)
 
+    # ---------- 顶部标题栏 ----------
+    $header = New-Object System.Windows.Forms.Panel
+    $header.Location = New-Object System.Drawing.Point(0, 0)
+    $header.Size = New-Object System.Drawing.Size(900, 66)
+    $header.BackColor = $script:Ui.HeaderBg
+    $frm.Controls.Add($header)
+
+    $hTitle = New-UiLabel '截图 / 录屏热键' 24 9 320 30 15 $true ([System.Drawing.Color]::White)
+    $hTitle.BackColor = $script:Ui.HeaderBg
+    $header.Controls.Add($hTitle)
+    $hSub = New-UiLabel '手柄背键  →  NVIDIA 截图 / 录屏开关' 24 38 360 22 9 $false $script:Ui.HeaderSub
+    $hSub.BackColor = $script:Ui.HeaderBg
+    $header.Controls.Add($hSub)
+
+    $badge = New-UiLabel '当前方案：默认' 600 20 190 26 9.5 $true ([System.Drawing.Color]::FromArgb(167, 243, 198))
+    $badge.TextAlign = 'MiddleRight'
+    $badge.BackColor = $script:Ui.HeaderBg
+    $header.Controls.Add($badge)
+
+    $ver = New-UiLabel 'v1.1' 808 20 68 26 9 $false $script:Ui.HeaderSub
+    $ver.TextAlign = 'MiddleRight'
+    $ver.BackColor = $script:Ui.HeaderBg
+    $header.Controls.Add($ver)
+
+    # ---------- 左侧：配置方案 ----------
+    $side = New-Object System.Windows.Forms.Panel
+    $side.Location = New-Object System.Drawing.Point(16, 80)
+    $side.Size = New-Object System.Drawing.Size(208, 502)
+    $side.BackColor = $script:Ui.Card
+    $side.add_Paint({
+        param($s, $e)
+        $pen = New-Object System.Drawing.Pen $script:Ui.Line, 1
+        $e.Graphics.DrawRectangle($pen, 0, 0, ($s.Width - 1), ($s.Height - 1))
+        $pen.Dispose()
+    })
+    $frm.Controls.Add($side)
+
+    $side.Controls.Add((New-UiLabel '配置方案' 14 12 180 26 11 $true))
+    $side.Controls.Add((New-UiLabel '一套组合键 + 音效 + 参数' 14 34 184 20 8 $false $script:Ui.Muted))
+
+    $lst = New-Object System.Windows.Forms.ListBox
+    $lst.Location = New-Object System.Drawing.Point(10, 60)
+    $lst.Size = New-Object System.Drawing.Size(188, 336)
+    $lst.BorderStyle = [System.Windows.Forms.BorderStyle]::None
+    $lst.Font = New-UiFont 10.5
+    $lst.BackColor = [System.Drawing.Color]::White
+    $lst.ForeColor = $script:Ui.Ink
+    $lst.ItemHeight = 30
+    $lst.IntegralHeight = $false
+    $lst.DrawMode = [System.Windows.Forms.DrawMode]::OwnerDrawFixed
+    $lst.add_DrawItem({
+        param($s, $e)
+        if ($e.Index -lt 0) { return }
+        $g = $e.Graphics
+        $text = [string]$s.Items[$e.Index]
+        $selected = (($e.State -band [System.Windows.Forms.DrawItemState]::Selected) -ne 0)
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        if ($selected) {
+            $br = New-Object System.Drawing.SolidBrush $script:Ui.Accent
+            $g.FillRectangle($br, 2, ($e.Bounds.Top + 2), ($e.Bounds.Width - 4), ($e.Bounds.Height - 4))
+            $br.Dispose()
+            $tb = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
+        }
+        else {
+            $tb = New-Object System.Drawing.SolidBrush $script:Ui.Ink
+        }
+        $f = New-Object System.Drawing.Font($script:UiFontName, 10.5, $(if ($selected) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }))
+        $sf = New-Object System.Drawing.StringFormat
+        $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+        $sf.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter
+        $sf.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
+        $g.DrawString($text, $f, $tb, (New-Object System.Drawing.RectangleF 8, $e.Bounds.Top, ($e.Bounds.Width - 12), $e.Bounds.Height), $sf)
+        $f.Dispose(); $tb.Dispose(); $sf.Dispose()
+    })
+    $side.Controls.Add($lst)
+
+    $btnNew = New-UiButton '＋ 新建配置' 188 36 'primary'
+    $btnNew.Location = New-Object System.Drawing.Point(10, 404)
+    $side.Controls.Add($btnNew)
+
+    $btnRename = New-UiButton '重命名' 90 32 'ghost'
+    $btnRename.Location = New-Object System.Drawing.Point(10, 446)
+    $side.Controls.Add($btnRename)
+
+    $btnDelete = New-UiButton '删除' 90 32 'danger'
+    $btnDelete.Location = New-Object System.Drawing.Point(108, 446)
+    $side.Controls.Add($btnDelete)
+
+    $sideHint = New-UiLabel '点击列表即可切换，立即生效' 14 484 184 18 8 $false $script:Ui.Muted
+    $side.Controls.Add($sideHint)
+
+    # ---------- 右侧：卡片 A 按键映射 ----------
+    $cardA = New-UiCard 244 80 640 132
+    $frm.Controls.Add($cardA)
+    $cardA.Controls.Add((New-UiLabel '按键映射' 18 10 200 24 11 $true))
+
+    $cardA.Controls.Add((New-UiLabel '截图组合键' 18 46 150 24 9.5))
+    $btnShotCombo = New-UiButton 'LB+RB+RS' 170 34 'soft'
+    $btnShotCombo.Location = New-Object System.Drawing.Point(170, 40)
+    $btnShotCombo.Font = New-UiFont 10.5 $true
+    $cardA.Controls.Add($btnShotCombo)
+    $cardA.Controls.Add((New-UiLabel '点此修改  ·  选游戏里不会同时按到的组合' 352 46 280 24 8.5 $false $script:Ui.Muted))
+
+    $cardA.Controls.Add((New-UiLabel '录屏组合键' 18 88 150 24 9.5))
+    $btnRecCombo = New-UiButton 'LB+RB+LS' 170 34 'soft'
+    $btnRecCombo.Location = New-Object System.Drawing.Point(170, 82)
+    $btnRecCombo.Font = New-UiFont 10.5 $true
+    $cardA.Controls.Add($btnRecCombo)
+    $cardA.Controls.Add((New-UiLabel '在北通里把背键宏录成同一组键，按下即触发' 352 88 280 24 8.5 $false $script:Ui.Muted))
+
+    # ---------- 右侧：卡片 B 截图与音效 ----------
+    $cardB = New-UiCard 244 224 640 208
+    $frm.Controls.Add($cardB)
+    $cardB.Controls.Add((New-UiLabel '截图与音效' 18 10 200 24 11 $true))
+
+    $cardB.Controls.Add((New-UiLabel '截图方式' 18 48 150 24 9.5))
     $cmbMode = New-Object System.Windows.Forms.ComboBox
-    $cmbMode.DropDownStyle = 'DropDownList'
+    $cmbMode.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    $cmbMode.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $cmbMode.Font = New-UiFont 9.5
+    $cmbMode.Size = New-Object System.Drawing.Size(250, 30)
+    $cmbMode.Location = New-Object System.Drawing.Point(170, 42)
     [void]$cmbMode.Items.Add('NVIDIA 截图 (Alt+F1)')
-    [void]$cmbMode.Items.Add('内置抓屏 (不经过 NVIDIA)')
-    if ([string]$c['截图方式'] -eq 'builtin') { $cmbMode.SelectedIndex = 1 } else { $cmbMode.SelectedIndex = 0 }
+    [void]$cmbMode.Items.Add('内置抓屏 · 推荐（不经过 NVIDIA）')
+    $cardB.Controls.Add($cmbMode)
+
+    $cardB.Controls.Add((New-UiLabel '提示音效' 18 88 150 24 9.5))
+    $cmbSound = New-Object System.Windows.Forms.ComboBox
+    $cmbSound.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    $cmbSound.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $cmbSound.Font = New-UiFont 9.5
+    $cmbSound.Size = New-Object System.Drawing.Size(250, 30)
+    $cmbSound.Location = New-Object System.Drawing.Point(170, 82)
+    $soundKeys = @()
+    foreach ($k in (Get-SoundPresetKeys)) {
+        [void]$cmbSound.Items.Add($script:SoundPresets[$k].Label)
+        $soundKeys += $k
+    }
+    $cardB.Controls.Add($cmbSound)
+
+    $btnPreview = New-UiButton '▷ 试听' 74 32 'ghost'
+    $btnPreview.Location = New-Object System.Drawing.Point(432, 81)
+    $cardB.Controls.Add($btnPreview)
+
+    $cardB.Controls.Add((New-UiLabel '自定义音效文件' 18 128 150 24 9.5))
+    $txtSound = New-Object System.Windows.Forms.TextBox
+    $txtSound.Location = New-Object System.Drawing.Point(170, 122)
+    $txtSound.Size = New-Object System.Drawing.Size(320, 30)
+    $txtSound.Font = New-UiFont 9.5
+    $txtSound.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $cardB.Controls.Add($txtSound)
+
+    $btnBrowse = New-UiButton '浏览…' 64 32 'ghost'
+    $btnBrowse.Location = New-Object System.Drawing.Point(498, 121)
+    $cardB.Controls.Add($btnBrowse)
+
+    $cardB.Controls.Add((New-UiLabel '截图子文件夹' 18 168 150 24 9.5))
+    $txtApp = New-Object System.Windows.Forms.TextBox
+    $txtApp.Location = New-Object System.Drawing.Point(170, 162)
+    $txtApp.Size = New-Object System.Drawing.Size(250, 30)
+    $txtApp.Font = New-UiFont 9.5
+    $txtApp.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $cardB.Controls.Add($txtApp)
+    $cardB.Controls.Add((New-UiLabel '留空 = 自动识别前台程序名' 432 168 190 24 8.5 $false $script:Ui.Muted))
+
+    # ---------- 右侧：卡片 C 时间与保护 ----------
+    $cardC = New-UiCard 244 444 640 180
+    $frm.Controls.Add($cardC)
+    $cardC.Controls.Add((New-UiLabel '时间与保护' 18 10 200 24 11 $true))
+
+    # 左列
+    $cardC.Controls.Add((New-UiLabel '截图最小间隔 (ms)' 18 44 150 24 9))
+    $numShot = New-UiNum (Get-IntCfg $c['截图_最小间隔毫秒'] $configDefaults['截图_最小间隔毫秒']) 0 60000 100
+    $numShot.Location = New-Object System.Drawing.Point(170, 40); $numShot.Size = New-Object System.Drawing.Size(120, 28)
+    $cardC.Controls.Add($numShot)
+
+    $cardC.Controls.Add((New-UiLabel '按键轮询间隔 (ms)' 18 76 150 24 9))
+    $numPoll = New-UiNum (Get-IntCfg $c['轮询间隔毫秒'] $configDefaults['轮询间隔毫秒']) 5 200 5
+    $numPoll.Location = New-Object System.Drawing.Point(170, 72); $numPoll.Size = New-Object System.Drawing.Size(120, 28)
+    $cardC.Controls.Add($numPoll)
+
+    $cardC.Controls.Add((New-UiLabel '连拍保护 · 最多张数' 18 108 150 24 9))
+    $numMax = New-UiNum (Get-IntCfg $c['截图_突发保护_张数'] $configDefaults['截图_突发保护_张数']) 1 50 1
+    $numMax.Location = New-Object System.Drawing.Point(170, 104); $numMax.Size = New-Object System.Drawing.Size(120, 28)
+    $cardC.Controls.Add($numMax)
+
+    $cardC.Controls.Add((New-UiLabel '连拍保护 · 静默时长 (s)' 18 140 150 24 9))
+    $numPause = New-UiNum (Get-IntCfg $c['截图_突发保护_静默秒'] $configDefaults['截图_突发保护_静默秒']) 0 600 1
+    $numPause.Location = New-Object System.Drawing.Point(170, 136); $numPause.Size = New-Object System.Drawing.Size(120, 28)
+    $cardC.Controls.Add($numPause)
+
+    # 右列
+    $cardC.Controls.Add((New-UiLabel '录屏最小间隔 (ms)' 330 44 150 24 9))
+    $numRec = New-UiNum (Get-IntCfg $c['录屏_最小间隔毫秒'] $configDefaults['录屏_最小间隔毫秒']) 0 60000 100
+    $numRec.Location = New-Object System.Drawing.Point(482, 40); $numRec.Size = New-Object System.Drawing.Size(120, 28)
+    $cardC.Controls.Add($numRec)
+
+    $cardC.Controls.Add((New-UiLabel '组合键判定窗口 (ms)' 330 76 150 24 9))
+    $numWindow = New-UiNum (Get-IntCfg $c['组合键_判定窗口毫秒'] $configDefaults['组合键_判定窗口毫秒']) 200 10000 100
+    $numWindow.Location = New-Object System.Drawing.Point(482, 72); $numWindow.Size = New-Object System.Drawing.Size(120, 28)
+    $cardC.Controls.Add($numWindow)
+
+    $cardC.Controls.Add((New-UiLabel '连拍保护 · 统计窗口 (s)' 330 108 150 24 9))
+    $numWin = New-UiNum (Get-IntCfg $c['截图_突发保护_窗口秒'] $configDefaults['截图_突发保护_窗口秒']) 1 600 1
+    $numWin.Location = New-Object System.Drawing.Point(482, 104); $numWin.Size = New-Object System.Drawing.Size(120, 28)
+    $cardC.Controls.Add($numWin)
 
     $chkPause = New-Object System.Windows.Forms.CheckBox
-    $chkPause.Text = ''
-    $chkPause.Checked = [bool]$c['启动时暂停']
+    $chkPause.Text = '启动时暂停（开机后需手动启用）'
+    $chkPause.AutoSize = $true
+    $chkPause.Font = New-UiFont 9.5
+    $chkPause.ForeColor = $script:Ui.Ink
+    $chkPause.BackColor = [System.Drawing.Color]::White
+    $chkPause.Location = New-Object System.Drawing.Point(330, 140)
+    $cardC.Controls.Add($chkPause)
 
-    $txtApp = New-Object System.Windows.Forms.TextBox
-    $txtApp.Text = [string]$c['内置截图_程序名']
-
-    $chkSound = New-Object System.Windows.Forms.CheckBox
-    $chkSound.Text = ''
-    $chkSound.Checked = Get-BoolCfg $c['内置截图提示音'] $true
-
-    $txtSound = New-Object System.Windows.Forms.TextBox
-    $txtSound.Text = [string]$c['内置截图提示音_文件']
-
-    $shotNow = Parse-Combo ([string]$c['截图_组合键']) @(0x0100, 0x0200, 0x0080)
-    $recNow  = Parse-Combo ([string]$c['录制_组合键']) @(0x0100, 0x0200, 0x0040)
-
-    $btnShotCombo = New-Object System.Windows.Forms.Button
-    $btnShotCombo.Text = Format-Combo $shotNow
-
-    $btnRecCombo = New-Object System.Windows.Forms.Button
-    $btnRecCombo.Text = Format-Combo $recNow
-
-    function New-Num([int]$v, [int]$min, [int]$max, [int]$inc) {
-        $n = New-Object System.Windows.Forms.NumericUpDown
-        $n.Minimum = $min
-        $n.Maximum = $max
-        $n.Increment = $inc
-        if ($v -lt $min) { $v = $min }
-        if ($v -gt $max) { $v = $max }
-        $n.Value = [decimal]$v
-        return $n
-    }
-
-    $numShot    = New-Num (Get-IntCfg $c['截图_最小间隔毫秒']    $configDefaults['截图_最小间隔毫秒'])    0 60000 100
-    $numMax     = New-Num (Get-IntCfg $c['截图_突发保护_张数']   $configDefaults['截图_突发保护_张数'])   1 50 1
-    $numWin     = New-Num (Get-IntCfg $c['截图_突发保护_窗口秒'] $configDefaults['截图_突发保护_窗口秒']) 1 600 1
-    $numPause   = New-Num (Get-IntCfg $c['截图_突发保护_静默秒'] $configDefaults['截图_突发保护_静默秒']) 0 600 1
-    $numRec     = New-Num (Get-IntCfg $c['录屏_最小间隔毫秒']    $configDefaults['录屏_最小间隔毫秒'])    0 60000 100
-    $numPoll    = New-Num (Get-IntCfg $c['轮询间隔毫秒']         $configDefaults['轮询间隔毫秒'])         5 200 5
-    $numWindow  = New-Num (Get-IntCfg $c['组合键_判定窗口毫秒']  $configDefaults['组合键_判定窗口毫秒'])  200 10000 100
-
-    $rows = @(
-        @{ Text = '截图组合键（点右侧修改）'; Ctrl = $btnShotCombo },
-        @{ Text = '录屏组合键（点右侧修改）'; Ctrl = $btnRecCombo },
-        @{ Text = '截图方式';              Ctrl = $cmbMode },
-        @{ Text = '内置截图子文件夹（留空自动）'; Ctrl = $txtApp },
-        @{ Text = '内置截图成功提示音';    Ctrl = $chkSound },
-        @{ Text = '提示音文件（留空默认）'; Ctrl = $txtSound },
-        @{ Text = '启动时暂停（开机需手动启用）'; Ctrl = $chkPause },
-        @{ Text = '截图最小间隔 (ms)';      Ctrl = $numShot },
-        @{ Text = '连拍保护：最多张数';     Ctrl = $numMax },
-        @{ Text = '连拍保护：统计窗口 (s)'; Ctrl = $numWin },
-        @{ Text = '连拍保护：静默时长 (s)'; Ctrl = $numPause },
-        @{ Text = '录屏最小间隔 (ms)';      Ctrl = $numRec },
-        @{ Text = '按键轮询间隔 (ms)';      Ctrl = $numPoll },
-        @{ Text = '组合键判定窗口 (ms)';    Ctrl = $numWindow }
-    )
-
-    $y = 18
-    foreach ($r in $rows) {
-        $lbl = New-Object System.Windows.Forms.Label
-        $lbl.Text = $r.Text
-        $lbl.Location = New-Object System.Drawing.Point(18, ($y + 5))
-        $lbl.Size = New-Object System.Drawing.Size(240, 22)
-        $r.Ctrl.Location = New-Object System.Drawing.Point(266, $y)
-        $r.Ctrl.Size = New-Object System.Drawing.Size(180, 24)
-        $frm.Controls.Add($lbl)
-        $frm.Controls.Add($r.Ctrl)
-        $y += 32
-    }
-
-    $btnReset = New-Object System.Windows.Forms.Button
-    $btnReset.Text = '恢复默认'
-    $btnReset.Location = New-Object System.Drawing.Point(18, ($y + 10))
-    $btnReset.Size = New-Object System.Drawing.Size(100, 30)
-
-    $btnCancel = New-Object System.Windows.Forms.Button
-    $btnCancel.Text = '取消'
-    $btnCancel.Location = New-Object System.Drawing.Point(236, ($y + 10))
-    $btnCancel.Size = New-Object System.Drawing.Size(90, 30)
-
-    $btnSave = New-Object System.Windows.Forms.Button
-    $btnSave.Text = '保存并生效'
-    $btnSave.Location = New-Object System.Drawing.Point(336, ($y + 10))
-    $btnSave.Size = New-Object System.Drawing.Size(110, 30)
-
+    # ---------- 底部按钮 ----------
+    $btnReset = New-UiButton '恢复默认' 110 34 'ghost'
+    $btnReset.Location = New-Object System.Drawing.Point(244, 638)
     $frm.Controls.Add($btnReset)
+
+    $btnCancel = New-UiButton '取消' 104 34 'ghost'
+    $btnCancel.Location = New-Object System.Drawing.Point(614, 638)
     $frm.Controls.Add($btnCancel)
+
+    $btnSave = New-UiButton '保存并生效' 148 34 'primary'
+    $btnSave.Location = New-Object System.Drawing.Point(736, 638)
     $frm.Controls.Add($btnSave)
     $frm.AcceptButton = $btnSave
     $frm.CancelButton = $btnCancel
-    $frm.ClientSize = New-Object System.Drawing.Size(470, ($y + 56))
 
-    # 用 script 作用域变量，保证事件回调里能拿到控件
-    $script:sfForm    = $frm
-    $script:sfShotCombo    = $shotNow
-    $script:sfRecCombo     = $recNow
-    $script:sfShotComboBtn = $btnShotCombo
-    $script:sfRecComboBtn  = $btnRecCombo
-    $script:sfMode    = $cmbMode
-    $script:sfApp     = $txtApp
-    $script:sfSound   = $chkSound
-    $script:sfSoundFile = $txtSound
-    $script:sfPause   = $chkPause
-    $script:sfShot    = $numShot
-    $script:sfMax     = $numMax
-    $script:sfWin     = $numWin
-    $script:sfSilence = $numPause
-    $script:sfRec     = $numRec
-    $script:sfPoll    = $numPoll
-    $script:sfWindow  = $numWindow
+    # ---------- 共享状态 ----------
+    $script:sfForm        = $frm
+    $script:sfActive      = $active
+    $script:sfProfileBadge = $badge
+    $script:sfSuppress    = $false
+    $script:sfList        = $lst
+    $script:sfShotCombo   = @(0x0100, 0x0200, 0x0080)
+    $script:sfRecCombo    = @(0x0100, 0x0200, 0x0040)
+    $script:sfShotBtn     = $btnShotCombo
+    $script:sfRecBtn      = $btnRecCombo
+    $script:sfMode        = $cmbMode
+    $script:sfSound       = $cmbSound
+    $script:sfSoundKeys   = $soundKeys
+    $script:sfSoundFile   = $txtSound
+    $script:sfApp         = $txtApp
+    $script:sfPause       = $chkPause
+    $script:sfShot        = $numShot
+    $script:sfMax         = $numMax
+    $script:sfWin         = $numWin
+    $script:sfSilence     = $numPause
+    $script:sfRec         = $numRec
+    $script:sfPoll        = $numPoll
+    $script:sfWindow      = $numWindow
+    $script:sfBaseline    = ''
 
+    Refresh-ProfileList $active
+    Set-FormFromConfig $c
+
+    # ---------- 事件 ----------
     $btnCancel.add_Click({ $script:sfForm.Close() })
 
     $btnShotCombo.add_Click({
         $r = Show-ComboDialog '设置「截图」组合键' $script:sfShotCombo
-        if ($r) {
-            $script:sfShotCombo = $r
-            $script:sfShotComboBtn.Text = (Format-Combo $r)
-        }
+        if ($r) { $script:sfShotCombo = $r; $script:sfShotBtn.Text = (Format-Combo $r) }
     })
 
     $btnRecCombo.add_Click({
         $r = Show-ComboDialog '设置「录屏」组合键' $script:sfRecCombo
-        if ($r) {
-            $script:sfRecCombo = $r
-            $script:sfRecComboBtn.Text = (Format-Combo $r)
+        if ($r) { $script:sfRecCombo = $r; $script:sfRecBtn.Text = (Format-Combo $r) }
+    })
+
+    $btnPreview.add_Click({
+        $i = $script:sfSound.SelectedIndex
+        $scheme = 'shutter'
+        if ($i -ge 0 -and $i -lt $script:sfSoundKeys.Count) { $scheme = $script:sfSoundKeys[$i] }
+        if ($scheme -eq 'off') { return }
+        Play-SoundPreview $scheme ([string]$script:sfSoundFile.Text)
+    })
+
+    $btnBrowse.add_Click({
+        $dlg = New-Object System.Windows.Forms.OpenFileDialog
+        $dlg.Filter = 'WAV 音频 (*.wav)|*.wav|所有文件 (*.*)|*.*'
+        $dlg.Title = '选择音效文件'
+        if (Test-Path ([string]$script:sfSoundFile.Text)) { $dlg.InitialDirectory = Split-Path ([string]$script:sfSoundFile.Text) -Parent }
+        $res = $dlg.ShowDialog()
+        if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
+            $script:sfSoundFile.Text = $dlg.FileName
+            for ($i = 0; $i -lt $script:sfSoundKeys.Count; $i++) {
+                if ($script:sfSoundKeys[$i] -eq 'custom') { $script:sfSound.SelectedIndex = $i; break }
+            }
         }
     })
 
     $btnReset.add_Click({
         $script:sfShotCombo = @(0x0100, 0x0200, 0x0080)
         $script:sfRecCombo  = @(0x0100, 0x0200, 0x0040)
-        $script:sfShotComboBtn.Text = (Format-Combo $script:sfShotCombo)
-        $script:sfRecComboBtn.Text  = (Format-Combo $script:sfRecCombo)
+        $script:sfShotBtn.Text = Format-Combo $script:sfShotCombo
+        $script:sfRecBtn.Text  = Format-Combo $script:sfRecCombo
         $script:sfMode.SelectedIndex = 0
         $script:sfPause.Checked = [bool]$configDefaults['启动时暂停']
         $script:sfShot.Value    = [decimal]$configDefaults['截图_最小间隔毫秒']
         $script:sfMax.Value     = [decimal]$configDefaults['截图_突发保护_张数']
         $script:sfWin.Value     = [decimal]$configDefaults['截图_突发保护_窗口秒']
         $script:sfSilence.Value = [decimal]$configDefaults['截图_突发保护_静默秒']
-        $script:sfSound.Checked = [bool]$configDefaults['内置截图提示音']
-        $script:sfSoundFile.Text = ''
         $script:sfRec.Value     = [decimal]$configDefaults['录屏_最小间隔毫秒']
         $script:sfPoll.Value    = [decimal]$configDefaults['轮询间隔毫秒']
         $script:sfWindow.Value  = [decimal]$configDefaults['组合键_判定窗口毫秒']
+        $script:sfApp.Text = ''
+        $script:sfSoundFile.Text = ''
+        for ($i = 0; $i -lt $script:sfSoundKeys.Count; $i++) {
+            if ($script:sfSoundKeys[$i] -eq 'shutter') { $script:sfSound.SelectedIndex = $i; break }
+        }
     })
 
+    # 切换方案（单击列表）
+    $lst.add_SelectedIndexChanged({
+        if ($script:sfSuppress) { return }
+        if ($script:sfList.SelectedItem -eq $null) { return }
+        $newName = [string]$script:sfList.SelectedItem
+        if ($newName -eq $script:sfActive) { return }
+
+        $dirty = ((Get-FormConfig | ConvertTo-Json -Compress) -ne $script:sfBaseline)
+        if ($dirty) {
+            $r = [System.Windows.Forms.MessageBox]::Show(
+                ("当前方案「{0}」有未保存的修改。`n`n是：保存这些修改后再切换`n否：放弃修改并切换`n取消：留在当前方案" -f $script:sfActive),
+                '切换配置方案', 'YesNoCancel', 'Question')
+            if ($r -eq [System.Windows.Forms.DialogResult]::Cancel) { Refresh-ProfileList $script:sfActive; return }
+            if ($r -eq [System.Windows.Forms.DialogResult]::Yes) {
+                try {
+                    $cc = Get-FormConfig
+                    if (Test-ComboOverlap $script:sfShotCombo $script:sfRecCombo) {
+                        [void][System.Windows.Forms.MessageBox]::Show('两个组合键不能互相包含，请先改好再切换。', '组合键冲突', 'OK', 'Warning')
+                        Refresh-ProfileList $script:sfActive
+                        return
+                    }
+                    Save-ConfigToProfile $script:sfActive $cc
+                }
+                catch {
+                    [void][System.Windows.Forms.MessageBox]::Show('保存失败：' + $_.Exception.Message, '错误', 'OK', 'Error')
+                    Refresh-ProfileList $script:sfActive
+                    return
+                }
+            }
+        }
+        if (Switch-ToProfile $newName) {
+            $script:sfActive = $newName
+            Set-FormFromConfig (Read-HotkeyConfig)
+            Refresh-ProfileList $newName
+        }
+        else {
+            Refresh-ProfileList $script:sfActive
+        }
+    })
+
+    # 新建配置
+    $btnNew.add_Click({
+        $suggest = '新配置'
+        $i = 2
+        while ((Get-ProfileNames) -contains $suggest) { $suggest = "新配置 $i"; $i++ }
+        $name = Show-NameDialog '新建配置方案' '给这套配置起个名字（例如：游戏A）' $suggest
+        if (-not $name) { return }
+        try {
+            if (Test-ComboOverlap $script:sfShotCombo $script:sfRecCombo) {
+                [void][System.Windows.Forms.MessageBox]::Show('两个组合键不能互相包含，请先改好再新建。', '组合键冲突', 'OK', 'Warning')
+                return
+            }
+            $cfgNew = Get-FormConfig
+            $cfgNew['当前配置'] = $name
+            Save-ConfigToProfile $name $cfgNew
+            $script:sfActive = $name
+            Reload-HotkeyConfig
+            Set-FormFromConfig (Read-HotkeyConfig)
+            Refresh-ProfileList $name
+            Write-Log ("已新建配置方案「{0}」" -f $name)
+        }
+        catch {
+            [void][System.Windows.Forms.MessageBox]::Show('新建失败：' + $_.Exception.Message, '错误', 'OK', 'Error')
+        }
+    })
+
+    # 重命名
+    $btnRename.add_Click({
+        if ($script:sfActive -eq '默认') {
+            [void][System.Windows.Forms.MessageBox]::Show('内置的「默认」方案不能重命名。可以新建一个方案来用。', '重命名', 'OK', 'Information')
+            return
+        }
+        $old = $script:sfActive
+        $name = Show-NameDialog '重命名配置方案' '新的名称' $old $old
+        if (-not $name -or $name -eq $old) { return }
+        try {
+            $oldFile = Get-ProfileFile $old
+            $newFile = Get-ProfileFile $name
+            Move-Item -LiteralPath $oldFile -Destination $newFile -Force
+            $cfg = Get-FormConfig
+            $cfg['当前配置'] = $name
+            Write-JsonFile $newFile $cfg
+            Write-JsonFile $configPath $cfg
+            $script:sfActive = $name
+            Reload-HotkeyConfig
+            Set-FormFromConfig (Read-HotkeyConfig)
+            Refresh-ProfileList $name
+            Write-Log ("配置方案「{0}」已重命名为「{1}」" -f $old, $name)
+        }
+        catch {
+            [void][System.Windows.Forms.MessageBox]::Show('重命名失败：' + $_.Exception.Message, '错误', 'OK', 'Error')
+        }
+    })
+
+    # 删除
+    $btnDelete.add_Click({
+        if ($script:sfActive -eq '默认') {
+            [void][System.Windows.Forms.MessageBox]::Show('内置的「默认」方案不能删除。', '删除配置方案', 'OK', 'Information')
+            return
+        }
+        $r = [System.Windows.Forms.MessageBox]::Show(
+            ("确定删除配置方案「{0}」吗？`n此操作不可恢复。" -f $script:sfActive), '删除配置方案', 'YesNo', 'Warning')
+        if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        try {
+            $name = $script:sfActive
+            Remove-Item -LiteralPath (Get-ProfileFile $name) -Force
+            $script:sfActive = '默认'
+            if (Switch-ToProfile '默认') {
+                Set-FormFromConfig (Read-HotkeyConfig)
+                Refresh-ProfileList '默认'
+                Write-Log ("已删除配置方案「{0}」" -f $name)
+            }
+        }
+        catch {
+            [void][System.Windows.Forms.MessageBox]::Show('删除失败：' + $_.Exception.Message, '错误', 'OK', 'Error')
+        }
+    })
+
+    # 保存并生效
     $btnSave.add_Click({
         try {
-            $mode = 'nvidia'
-            if ($script:sfMode.SelectedIndex -eq 1) { $mode = 'builtin' }
             if (Test-ComboOverlap $script:sfShotCombo $script:sfRecCombo) {
                 [void][System.Windows.Forms.MessageBox]::Show(
                     '两个组合键不能互相包含：否则按其中一个也会同时触发另一个。请改成完全不同的组合。',
                     '组合键冲突', 'OK', 'Warning')
                 return
             }
-            $new = [ordered]@{
-                '说明'                 = '由设置界面生成。数值单位：毫秒 / 张 / 秒；截图方式：nvidia 或 builtin'
-                '启动时暂停'           = [bool]$script:sfPause.Checked
-                '截图方式'             = $mode
-                '截图_组合键'           = (Format-Combo $script:sfShotCombo)
-                '录制_组合键'           = (Format-Combo $script:sfRecCombo)
-                '内置截图_程序名'      = [string]$script:sfApp.Text
-                '内置截图提示音'       = [bool]$script:sfSound.Checked
-                '内置截图提示音_文件'  = [string]$script:sfSoundFile.Text
-                '截图_最小间隔毫秒'    = [int]$script:sfShot.Value
-                '截图_突发保护_张数'   = [int]$script:sfMax.Value
-                '截图_突发保护_窗口秒' = [int]$script:sfWin.Value
-                '截图_突发保护_静默秒' = [int]$script:sfSilence.Value
-                '录屏_最小间隔毫秒'    = [int]$script:sfRec.Value
-                '轮询间隔毫秒'         = [int]$script:sfPoll.Value
-                '组合键_判定窗口毫秒'  = [int]$script:sfWindow.Value
-            }
-            ($new | ConvertTo-Json -Depth 4) | Out-File -LiteralPath $configPath -Encoding UTF8
-            '1' | Out-File -FilePath $reloadFile -Encoding ASCII -Force
+            $cfgSave = Get-FormConfig
+            Save-ConfigToProfile $script:sfActive $cfgSave
             Reload-HotkeyConfig
             $script:sfForm.Close()
         }
@@ -881,8 +1560,12 @@ function Show-SettingsForm {
         }
     })
 
+    # 启动时把焦点放在「保存并生效」，避免输入框默认获得焦点弹出输入法状态条
+    try { $frm.ActiveControl = $btnSave } catch { }
     [void]$frm.ShowDialog()
+    $frm.Dispose()
 }
+
 
 $miToggle.add_Click({ Set-Paused (-not $script:paused) })
 $miSettings.add_Click({ Show-SettingsForm })
