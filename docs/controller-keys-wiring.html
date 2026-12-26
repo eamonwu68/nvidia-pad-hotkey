@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>接线图 + 烧录说明 · XIAO nRF52840 双键蓝牙键盘</title>
+<style>
+  :root{
+    --bg:#0f1215; --panel:#171c21; --panel2:#1e252c; --line:#2b343d;
+    --text:#e8eef4; --muted:#93a2b1; --green:#2ea043; --green2:#3fb950;
+    --orange:#e8912d; --red:#f2545b; --blue:#4c9be8; --yellow:#e3b341;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:28px 20px 60px;background:var(--bg);color:var(--text);
+    font:15px/1.65 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;}
+  .wrap{max-width:1080px;margin:0 auto}
+  h1{font-size:24px;margin:0 0 6px}
+  .sub{color:var(--muted);margin:0 0 26px;font-size:14px}
+  h2{font-size:18px;margin:34px 0 12px;padding-left:10px;border-left:3px solid var(--green)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:18px}
+  svg{width:100%;height:auto;display:block;background:var(--panel2);border-radius:10px;border:1px solid var(--line)}
+  .cap{color:var(--muted);font-size:13px;margin:8px 2px 0}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:13px}
+  td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+  .tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;margin-right:6px}
+  .t-ok{background:rgba(46,160,67,.16);color:var(--green2);border:1px solid rgba(46,160,67,.45)}
+  .t-no{background:rgba(242,84,91,.14);color:var(--red);border:1px solid rgba(242,84,91,.4)}
+  .t-warn{background:rgba(227,179,65,.14);color:var(--yellow);border:1px solid rgba(227,179,65,.4)}
+  .callout{border-radius:12px;padding:14px 16px;margin:14px 0;border:1px solid}
+  .callout.no{background:rgba(242,84,91,.07);border-color:rgba(242,84,91,.35)}
+  .callout.ok{background:rgba(46,160,67,.07);border-color:rgba(46,160,67,.35)}
+  .callout.warn{background:rgba(227,179,65,.07);border-color:rgba(227,179,65,.35)}
+  .callout b{color:#fff}
+  ul,ol{margin:8px 0 0 18px;padding:0}
+  li{margin:6px 0}
+  code{background:#0b0e11;padding:1px 6px;border-radius:5px;font-size:13px;color:#9fd3a8}
+  pre{background:#0b0e11;border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow:auto;
+      font:13px/1.6 "Cascadia Mono",Consolas,monospace;color:#cfe3d6}
+  .k{color:#e8912d}
+  .c{color:#6b7c8c}
+  footer{color:#66737f;font-size:12px;margin-top:34px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>接线图 + 烧录说明</h1>
+  <p class="sub">硬件：XIAO nRF52840 + 2 个轻触开关 + 1 节 1S 锂电池。烧录后它就是一个蓝牙键盘，按键发 <code>Alt+F1</code>（截图）与 <code>Alt+F9</code>（录制），电脑上不需要任何常驻软件。</p>
+
+  <h2>零、你这块板的实物孔位（XIAO nRF52840，背面）</h2>
+  <div class="card">
+    <img src="board-wiring-annotated.png" alt="XIAO nRF52840 背面焊点标注" style="width:100%;border-radius:10px;border:1px solid var(--line)">
+    <p class="cap">丝印对位：上排 <b>0 / 1</b> 是两个信号脚（对应代码里的 D0 / D1）；中间两个矩形焊盘是 <b>BAT− / BAT+</b>；下排 <b>GND</b> 是公共地。</p>
+  </div>
+
+  <div class="callout warn">
+    <b>这块板焊接的三个要点：</b>
+    <ul>
+      <li><b>BAT− 与 BAT+ 只隔约 1mm</b>：先给焊盘上锡，再用 30AWG 细线点焊，焊完用万用表量两者<b>不能通</b>，再插电池；</li>
+      <li><b>GND 用丝印标着 GND 的那个孔</b>（从 USB 口那端数第 2 个），可用通断档量它与 USB 金属外壳是否相通来确认；</li>
+      <li>0 / 1 两个孔是<b>带半孔的过孔焊盘</b>，线可以从背面平贴焊在焊盘上，也可以穿过孔焊——做薄壳建议平贴。</li>
+    </ul>
+  </div>
+
+  <h2>一、电原理接线（先看这张）</h2>
+  <div class="card">
+    <svg viewBox="0 0 720 380" role="img" aria-label="电原理接线图">
+      <!-- 主控 -->
+      <rect x="270" y="70" width="190" height="230" rx="12" fill="#232c34" stroke="#4c9be8" stroke-width="2"/>
+      <text x="365" y="96" fill="#a8d2ff" font-size="13" text-anchor="middle">XIAO nRF52840</text>
+      <!-- 焊盘标签 -->
+      <circle cx="292" cy="130" r="5" fill="#3fb950"/><text x="306" y="134" fill="#9ff0ad" font-size="12">D0</text>
+      <circle cx="292" cy="180" r="5" fill="#3fb950"/><text x="306" y="184" fill="#9ff0ad" font-size="12">D1</text>
+      <circle cx="292" cy="235" r="5" fill="#8b9aa8"/><text x="306" y="239" fill="#cfdae5" font-size="12">GND</text>
+      <circle cx="438" cy="130" r="5" fill="#e3b341"/><text x="424" y="134" fill="#f0d38a" font-size="12" text-anchor="end">BAT+</text>
+      <circle cx="438" cy="180" r="5" fill="#8b9aa8"/><text x="424" y="184" fill="#cfdae5" font-size="12" text-anchor="end">BAT−</text>
+      <circle cx="438" cy="235" r="5" fill="#8b9aa8"/><text x="452" y="239" fill="#cfdae5" font-size="12">5V（USB）</text>
+
+      <!-- 开关1 -->
+      <g>
+        <line x1="292" y1="130" x2="150" y2="130" stroke="#3fb950" stroke-width="2"/>
+        <circle cx="150" cy="130" r="4" fill="#3fb950"/>
+        <line x1="150" y1="130" x2="150" y2="150" stroke="#3fb950" stroke-width="2"/>
+        <line x1="130" y1="150" x2="132" y2="150" stroke="#cfdae5" stroke-width="2.5"/>
+        <line x1="168" y1="150" x2="170" y2="150" stroke="#cfdae5" stroke-width="2.5"/>
+        <line x1="132" y1="150" x2="152" y2="136" stroke="#cfdae5" stroke-width="2.5"/>
+        <line x1="150" y1="170" x2="150" y2="215" stroke="#3fb950" stroke-width="2"/>
+        <text x="196" y="126" fill="#9ff0ad" font-size="11">SW1 截图</text>
+      </g>
+      <!-- 开关2 -->
+      <g>
+        <line x1="292" y1="180" x2="150" y2="180" stroke="#3fb950" stroke-width="2"/>
+        <circle cx="150" cy="180" r="4" fill="#3fb950"/>
+        <line x1="150" y1="180" x2="150" y2="200" stroke="#3fb950" stroke-width="2"/>
+        <line x1="130" y1="200" x2="132" y2="200" stroke="#cfdae5" stroke-width="2.5"/>
+        <line x1="168" y1="200" x2="170" y2="200" stroke="#cfdae5" stroke-width="2.5"/>
+        <line x1="132" y1="200" x2="152" y2="186" stroke="#cfdae5" stroke-width="2.5"/>
+        <line x1="150" y1="220" x2="150" y2="235" stroke="#3fb950" stroke-width="2"/>
+        <text x="196" y="176" fill="#9ff0ad" font-size="11">SW2 录制</text>
+      </g>
+      <!-- 公共地 -->
+      <line x1="150" y1="235" x2="292" y2="235" stroke="#8b9aa8" stroke-width="2"/>
+      <circle cx="150" cy="235" r="4" fill="#8b9aa8"/>
+      <text x="150" y="258" fill="#93a2b1" font-size="11" text-anchor="middle">两开关另一端并到 GND</text>
+
+      <!-- 电池 -->
+      <g>
+        <line x1="438" y1="130" x2="560" y2="130" stroke="#e3b341" stroke-width="2"/>
+        <line x1="438" y1="180" x2="560" y2="180" stroke="#8b9aa8" stroke-width="2"/>
+        <rect x="560" y="112" width="90" height="86" rx="8" fill="rgba(227,179,65,.18)" stroke="#e3b341" stroke-width="2"/>
+        <text x="605" y="152" fill="#f0d38a" font-size="11" text-anchor="middle">1S 锂电</text>
+        <text x="605" y="168" fill="#f0d38a" font-size="11" text-anchor="middle">3.7V</text>
+        <text x="470" y="124" fill="#f0d38a" font-size="10">红 +</text>
+        <text x="470" y="196" fill="#93a2b1" font-size="10">黑 −</text>
+      </g>
+
+      <!-- 可选电源开关 -->
+      <rect x="486" y="120" width="28" height="20" rx="3" fill="#2a3540" stroke="#e8912d" stroke-width="1.5"/>
+      <text x="500" y="112" fill="#e8912d" font-size="9" text-anchor="middle">可选</text>
+
+      <!-- 说明 -->
+      <text x="365" y="340" fill="#7d8b98" font-size="11" text-anchor="middle">内部上拉，按键按下 = 引脚接地（低电平触发）。SW1→D0，SW2→D1。</text>
+      <text x="365" y="360" fill="#7d8b98" font-size="11" text-anchor="middle">电池接背面 BAT+ / BAT− 焊盘；XIAO 板载充电，插 USB-C 即充电。</text>
+    </svg>
+    <p class="cap">只有 6 个接点：D0、D1、GND、BAT+、BAT−，再加一个可选的拨动开关（串在电池正极）。</p>
+  </div>
+
+  <h2>二、接线表（照着焊即可）</h2>
+  <div class="card">
+    <table>
+      <thead><tr><th>#</th><th>从</th><th>到</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td class="num">1</td><td>SW1 引脚 A（截图）</td><td><b>D0</b></td><td>信号，低电平触发</td></tr>
+        <tr><td class="num">2</td><td>SW1 引脚 B</td><td><b>GND</b></td><td>公共地</td></tr>
+        <tr><td class="num">3</td><td>SW2 引脚 A（录制）</td><td><b>D1</b></td><td>信号</td></tr>
+        <tr><td class="num">4</td><td>SW2 引脚 B</td><td><b>GND</b></td><td>与 SW1 共用同一个 GND</td></tr>
+        <tr><td class="num">5</td><td>电池 <span style="color:#f2545b">红线 +</span></td><td><b>BAT+</b>（背面焊盘）</td><td>3.7V 输入，板载充电</td></tr>
+        <tr><td class="num">6</td><td>电池 <span style="color:#93a2b1">黑线 −</span></td><td><b>BAT−</b>（背面焊盘）</td><td>负极 / 地</td></tr>
+        <tr><td class="num">7</td><td>（可选）拨动开关</td><td>串在电池 + 与 BAT+ 之间</td><td>长期不用时彻底断电</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout warn">
+    <b>焊接前必做三件事：</b>
+    <ul>
+      <li><b>先不接电池</b>，只用 USB 供电完成烧录和测试（避免焊错时烧板）；</li>
+      <li>用万用表确认电池红黑之间约 <b>3.6–4.2V</b>，且<b>红是正、黑是负</b>（有些软包配色相反）；</li>
+      <li>两个开关的“另一端”必须**真的共地**——用通断档量一下 D0–GND 在按下时是否导通。</li>
+    </ul>
+  </div>
+
+  <div class="callout no">
+    <b>绝对不要：</b>把电池接到 5V 或 3V3 焊盘；反接极性；在通电状态下焊接。锂电池反接会直接损坏稳压与充电电路，严重时鼓包。
+  </div>
+
+  <h2>三、代码：一次烧录，永久生效</h2>
+  <div class="card">
+    <pre><span class="c">// XIAO nRF52840 —— 双键蓝牙键盘（截图 / 录制）</span>
+<span class="c">// 依赖：Adafruit nRF52 BSP 自带的 Bluefruit 库</span>
+<span class="k">#include</span> &lt;bluefruit.h&gt;
+
+BLEHidAdafruit blehid;
+
+<span class="k">const</span> uint8_t PIN_SHOT = D0;   <span class="c">// 截图键 → GND</span>
+<span class="k">const</span> uint8_t PIN_REC  = D1;   <span class="c">// 录制键 → GND</span>
+
+bool lastShot = true, lastRec = true;
+
+<span class="c">// 发 Alt + 指定键（0x04 = 左 Alt）</span>
+<span class="k">void</span> sendAlt(uint8_t keycode) {
+  uint8_t down[8] = { 0x04, 0x00, keycode, 0, 0, 0, 0, 0 };
+  blehid.keyboardReport(0, down);
+  delay(35);
+  uint8_t up[8] = { 0 };
+  blehid.keyboardReport(0, up);
+}
+
+<span class="k">void</span> setup() {
+  pinMode(PIN_SHOT, INPUT_PULLUP);
+  pinMode(PIN_REC,  INPUT_PULLUP);
+
+  Bluefruit.begin();
+  Bluefruit.setName(<span class="c">"ShotKeys"</span>);
+  Bluefruit.autoConnLed(false);
+  Bluefruit.setTxPower(4);
+  Bluefruit.Periph.setConnInterval(24, 48);   <span class="c">// 30–60ms，省电</span>
+
+  blehid.begin();
+  Bluefruit.Advertising.addFlags(BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE);
+  Bluefruit.Advertising.addTxPower();
+  Bluefruit.Advertising.addAppearance(BLE_APPEARANCE_HID_KEYBOARD);
+  Bluefruit.Advertising.addService(blehid);
+  Bluefruit.Advertising.restartOnDisconnect(true);
+  Bluefruit.Advertising.setInterval(32, 244);
+  Bluefruit.Advertising.start(0);
+}
+
+<span class="k">void</span> loop() {
+  bool s = digitalRead(PIN_SHOT);
+  bool r = digitalRead(PIN_REC);
+  <span class="k">if</span> (Bluefruit.connected()) {
+    <span class="k">if</span> (!s &amp;&amp; lastShot) { sendAlt(0x3A); delay(60); }   <span class="c">// 0x3A = F1 → Alt+F1 截图</span>
+    <span class="k">if</span> (!r &amp;&amp; lastRec ) { sendAlt(0x42); delay(60); }   <span class="c">// 0x42 = F9 → Alt+F9 录制开关</span>
+  }
+  lastShot = s; lastRec = r;
+  delay(5);
+}</pre>
+    <p class="cap">HID 键值：F1 = <code>0x3A</code>，F9 = <code>0x42</code>（不是 0x43，0x43 是 F10）。想改成 Xbox Game Bar 的截图键，就把修饰键改成 <code>0x0C</code>（Win+Alt）、键值改 <code>0x46</code>（PrtScn）。</p>
+  </div>
+
+  <h2>四、烧录步骤（10 分钟）</h2>
+  <div class="card">
+    <ol>
+      <li>装 <b>Arduino IDE 2.x</b>。</li>
+      <li>首选项 → 附加开发板管理器网址，加入 Seeed 的包地址：<br><code>https://files.seeedstudio.com/arduino/package_seeeduino_boards_index.json</code></li>
+      <li>开发板管理器里搜 <b>Seeed nRF52</b> 安装；再在库管理器装 <b>Adafruit Bluefruit nRF52 Libraries</b>（若未随包自带）。</li>
+      <li>选择开发板：<b>Seeed XIAO nRF52840</b>（不是 Sense 也行，选通用 XIAO nRF52840）。</li>
+      <li>USB-C 连电脑，<b>快速双击 RESET</b> 进入 bootloader（电脑会多出一个 U 盘或串口）。</li>
+      <li>点“上传”。成功后板子自动重启并开始广播。</li>
+      <li>Windows：设置 → 蓝牙和其他设备 → 添加设备 → 选 <b>ShotKeys</b>（会显示为键盘）。</li>
+      <li>断开 USB，插上电池，按两下键测试；之后每次开机自动重连。</li>
+    </ol>
+  </div>
+
+  <h2>五、首次测试 & 排错</h2>
+  <div class="card">
+    <table>
+      <thead><tr><th>现象</th><th>原因</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td>蓝牙里找不到 ShotKeys</td><td>没进 bootloader / 没广播</td><td>双击 RESET 重新烧录；确认用的是 XIAO nRF52840 板型</td></tr>
+        <tr><td>连上了但按键无反应</td><td>D0/D1 接错，或没共地</td><td>万用表量：按下时 D0–GND 应导通；确认两开关的另一端都到 GND</td></tr>
+        <tr><td>只出一个键能用</td><td>另一个开关焊到了相邻焊盘</td><td>对照接线表逐点量通断</td></tr>
+        <tr><td>截图不出来，但按键有输入</td><td>NVIDIA 截图被占用/过热</td><td>换 Game Bar 键（Win+Alt+PrtScn）测试，确认是宏还是软件问题</td></tr>
+        <tr><td>续航只有几小时</td><td>连接间隔太小 / 一直连着但没休眠</td><td>把 <code>setConnInterval(24,48)</code> 调到 <code>(48,96)</code>；不用时关上电源开关</td></tr>
+        <tr><td>打字时出现 F1/F9 乱入</td><td>开关误触或帽子太凸</td><td>帽高降到 0.8mm 以下，或把两键中心距拉到 22mm 以上</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>六、回答你的问题</h2>
+  <div class="callout ok">
+    <b>是的，接线 + 烧录一次就完事。</b>
+    <ul>
+      <li>烧录走 USB-C，<b>不需要额外下载器</b>；</li>
+      <li>烧完后它是标准 BLE 键盘，<b>电脑上不需要任何软件常驻</b>；</li>
+      <li>Windows 只需配对一次，之后开机自动重连；</li>
+      <li>唯一要改代码的情况：想换按键（比如 F9→F10）、或想加“长按 2 秒进入休眠”之类的行为。</li>
+    </ul>
+  </div>
+
+  <div class="callout warn">
+    <b>烧录时的电源顺序：</b>先只用 USB 供电烧录测试 → 确认两个键都能触发 → <b>拔掉 USB</b> → 再焊电池 → 插上电池测试。这样可以避免“代码有问题时还带着电池排查”的风险。
+  </div>
+
+  <footer>接线以板上丝印（D0/D1/GND/BAT+/BAT−）为准 · 电池请确认极性后再焊</footer>
+</div>
+</body>
+</html>

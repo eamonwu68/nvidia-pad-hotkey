@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手柄背面双键方案 · 结构可视化</title>
+<style>
+  :root{
+    --bg:#0f1215; --panel:#171c21; --panel2:#1e252c; --line:#2b343d;
+    --text:#e8eef4; --muted:#93a2b1; --green:#2ea043; --green2:#3fb950;
+    --orange:#e8912d; --red:#f2545b; --blue:#4c9be8; --yellow:#e3b341;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:28px 20px 60px; background:var(--bg); color:var(--text);
+    font:15px/1.65 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+  }
+  .wrap{max-width:1080px;margin:0 auto}
+  h1{font-size:24px;margin:0 0 6px;letter-spacing:.5px}
+  .sub{color:var(--muted);margin:0 0 26px;font-size:14px}
+  h2{font-size:18px;margin:34px 0 12px;padding-left:10px;border-left:3px solid var(--green)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:18px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:820px){.grid2{grid-template-columns:1fr}}
+  .tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;margin-right:6px;vertical-align:middle}
+  .t-ok{background:rgba(46,160,67,.16);color:var(--green2);border:1px solid rgba(46,160,67,.45)}
+  .t-no{background:rgba(242,84,91,.14);color:var(--red);border:1px solid rgba(242,84,91,.4)}
+  .t-warn{background:rgba(227,179,65,.14);color:var(--yellow);border:1px solid rgba(227,179,65,.4)}
+  .t-info{background:rgba(76,155,232,.14);color:var(--blue);border:1px solid rgba(76,155,232,.4)}
+  svg{width:100%;height:auto;display:block;background:var(--panel2);border-radius:10px;border:1px solid var(--line)}
+  .cap{color:var(--muted);font-size:13px;margin:8px 2px 0}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:13px}
+  td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+  .callout{border-radius:12px;padding:14px 16px;margin:14px 0;border:1px solid}
+  .callout.no{background:rgba(242,84,91,.07);border-color:rgba(242,84,91,.35)}
+  .callout.ok{background:rgba(46,160,67,.07);border-color:rgba(46,160,67,.35)}
+  .callout.warn{background:rgba(227,179,65,.07);border-color:rgba(227,179,65,.35)}
+  .callout b{color:#fff}
+  ul{margin:8px 0 0 18px;padding:0}
+  li{margin:5px 0}
+  code{background:#0b0e11;padding:1px 6px;border-radius:5px;font-size:13px;color:#9fd3a8}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted);margin-top:10px}
+  .legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+  footer{color:#66737f;font-size:12px;margin-top:34px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>手柄背面「双键 + 蓝牙键盘」结构可视化</h1>
+  <p class="sub">目标：两个薄膜键贴在背面空白区，指头一伸就能按；输出为真实键盘（Alt+F1 截图 / Alt+F9 录制），游戏与反作弊看起来就是普通键盘。</p>
+
+  <div class="callout no">
+    <b>先说结论：Type-C 口不能“反向供电”。</b><br>
+    手柄上的 Type-C 是<b>受电口（sink）</b>——插线时是 PC 给手柄充电/传数据，它不会对外输出 5V。所以“从 Type-C 取电给蓝牙模块”这条路走不通。<br>
+    能成立的是：<b>① 独立微型锂电池</b>（推荐，不拆机）；<b>② 拆机、从手柄内置电池引出 3.7V</b>，线缆<b>借 Type-C 旁边的缝隙/小孔</b>走到背面。
+  </div>
+
+  <h2>一、背面布局（俯视，非等比）</h2>
+  <div class="card">
+    <svg viewBox="0 0 640 430" role="img" aria-label="手柄背面布局示意">
+      <!-- 手柄主体 -->
+      <path d="M200 70 h240 a60 60 0 0 1 60 60 v40 a60 60 0 0 1 -60 60 h-240 a60 60 0 0 1 -60 -60 v-40 a60 60 0 0 1 60 -60 z"
+            fill="#222b33" stroke="#3a4650" stroke-width="2"/>
+      <!-- 左握把 -->
+      <path d="M170 220 q-40 40 -30 110 q6 40 46 40 q40 0 50 -50 l10 -80 z" fill="#1d252c" stroke="#3a4650" stroke-width="2"/>
+      <!-- 右握把 -->
+      <path d="M470 220 q40 40 30 110 q-6 40 -46 40 q-40 0 -50 -50 l-10 -80 z" fill="#1d252c" stroke="#3a4650" stroke-width="2"/>
+
+      <!-- Type-C 口（顶部中间） -->
+      <rect x="292" y="58" width="56" height="14" rx="7" fill="#0b0e11" stroke="#e8912d" stroke-width="2"/>
+      <text x="320" y="46" fill="#e8912d" font-size="12" text-anchor="middle">Type-C（受电口）</text>
+
+      <!-- 原厂背键 M1 / M2 -->
+      <rect x="228" y="176" width="52" height="26" rx="8" fill="#2a3540" stroke="#5a6a78" stroke-width="1.5"/>
+      <text x="254" y="194" fill="#93a2b1" font-size="11" text-anchor="middle">M1</text>
+      <rect x="296" y="176" width="52" height="26" rx="8" fill="#2a3540" stroke="#5a6a78" stroke-width="1.5"/>
+      <text x="322" y="194" fill="#93a2b1" font-size="11" text-anchor="middle">M2</text>
+
+      <!-- 新薄膜键（右侧背面空白区，横向并排） -->
+      <rect x="392" y="112" width="40" height="28" rx="9" fill="rgba(46,160,67,.28)" stroke="#3fb950" stroke-width="2"/>
+      <text x="412" y="131" fill="#9ff0ad" font-size="11" text-anchor="middle">截图</text>
+      <rect x="440" y="112" width="40" height="28" rx="9" fill="rgba(46,160,67,.28)" stroke="#3fb950" stroke-width="2"/>
+      <text x="460" y="131" fill="#9ff0ad" font-size="11" text-anchor="middle">录制</text>
+      <text x="436" y="158" fill="#3fb950" font-size="10.5" text-anchor="middle">新键位（0.5–0.8mm 薄膜）</text>
+
+      <!-- 蓝牙模块 -->
+      <rect x="404" y="172" width="66" height="34" rx="6" fill="rgba(76,155,232,.25)" stroke="#4c9be8" stroke-width="2"/>
+      <text x="437" y="187" fill="#a8d2ff" font-size="10" text-anchor="middle">XIAO</text>
+      <text x="437" y="199" fill="#a8d2ff" font-size="10" text-anchor="middle">nRF52840</text>
+
+      <!-- 电池（方案A） -->
+      <rect x="148" y="112" width="118" height="56" rx="8" fill="rgba(227,179,65,.18)" stroke="#e3b341" stroke-width="1.5" stroke-dasharray="5 4"/>
+      <text x="207" y="136" fill="#f0d38a" font-size="11" text-anchor="middle">小锂电 100–150mAh</text>
+      <text x="207" y="153" fill="#f0d38a" font-size="10" text-anchor="middle">（方案A：独立供电）</text>
+
+      <!-- 走线：Type-C 旁 → 背面右侧（主干 + 两条支线） -->
+      <polyline points="320,72 320,92" fill="none" stroke="#e8912d" stroke-width="2.5" stroke-dasharray="7 5"/>
+      <polyline points="320,92 340,92 412,92 412,112" fill="none" stroke="#e8912d" stroke-width="2.5" stroke-dasharray="7 5"/>
+      <polyline points="340,92 488,92 488,189 470,189" fill="none" stroke="#e8912d" stroke-width="2.5" stroke-dasharray="7 5"/>
+      <text x="352" y="84" fill="#e8912d" font-size="10.5">走线：借 Type-C 旁缝隙 / 开 1.5mm 孔</text>
+
+      <!-- 尺寸标注 -->
+      <line x1="170" y1="372" x2="470" y2="372" stroke="#5a6a78" stroke-width="1.5"/>
+      <line x1="170" y1="366" x2="170" y2="378" stroke="#5a6a78" stroke-width="1.5"/>
+      <line x1="470" y1="366" x2="470" y2="378" stroke="#5a6a78" stroke-width="1.5"/>
+      <text x="320" y="392" fill="#7d8b98" font-size="12" text-anchor="middle">机身宽约 160mm（示意）</text>
+    </svg>
+    <div class="legend">
+      <span><i style="background:#3fb950"></i>新增薄膜键</span>
+      <span><i style="background:#4c9be8"></i>BLE 键盘模块</span>
+      <span><i style="background:#e8912d"></i>走线</span>
+      <span><i style="background:#e3b341"></i>方案A 的独立电池</span>
+    </div>
+    <p class="cap">贴片位置建议：右侧背面 M2 上方那块空白区，两键横向并排、中心间距 8–10mm，中指/无名指轻扫即可触发。</p>
+  </div>
+
+  <h2>二、两种供电方案</h2>
+  <div class="grid2">
+    <div class="card">
+      <div><span class="tag t-ok">推荐</span><b>方案 A：独立微型锂电</b></div>
+      <ul>
+        <li>100–150mAh 软包电池（约 3g），贴在背壳内侧</li>
+        <li>XIAO 板载充电管理，插 USB-C 直接充</li>
+        <li><b>不拆机、不动手柄电池</b>，无保修与安全风险</li>
+        <li>续航约 1–2 周（连接间隔 30–60ms）</li>
+        <li>总增重：约 10–13g</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div><span class="tag t-warn">可行但动手</span><b>方案 B：拆机接手柄电池</b></div>
+      <ul>
+        <li>从手柄内置电池正负极焊两根 30AWG 线</li>
+        <li>线经 Type-C 旁的缝隙/新开的小孔走到背面</li>
+        <li><b>不增加电池重量</b>，只多 ~4g 模块</li>
+        <li>必须加 <b>500mA 自恢复保险丝 + 拨动开关</b></li>
+        <li><b>拆机即失去保修</b>，焊接不当有短路/鼓包风险</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="callout warn">
+    <b>方案 B 的三条硬性安全要求：</b>
+    <ul>
+      <li>正极串一只 <b>500mA 自恢复保险丝（PTC）</b>，防止短路烧板；</li>
+      <li>加一个 <b>微型拨动开关</b>，长期不用时彻底断电（BLE 模块待机电流虽小，但会持续吃手柄电量）；</li>
+      <li>焊点必须用<b>热熔胶/UV 胶包封</b>，线缆留应力弯，避免拉扯撕裂焊盘。</li>
+    </ul>
+  </div>
+
+  <h2>三、为什么不能用 Type-C 取电（原理图）</h2>
+  <div class="card">
+    <svg viewBox="0 0 640 200" role="img" aria-label="Type-C 供电方向示意">
+      <rect x="30" y="60" width="150" height="70" rx="10" fill="#222b33" stroke="#3a4650" stroke-width="2"/>
+      <text x="105" y="100" fill="#cfdae5" font-size="13" text-anchor="middle">PC（供电方）</text>
+      <rect x="300" y="60" width="150" height="70" rx="10" fill="#222b33" stroke="#3a4650" stroke-width="2"/>
+      <text x="375" y="94" fill="#cfdae5" font-size="13" text-anchor="middle">手柄</text>
+      <text x="375" y="112" fill="#93a2b1" font-size="11" text-anchor="middle">（受电方 / sink）</text>
+      <line x1="180" y1="95" x2="300" y2="95" stroke="#2ea043" stroke-width="3"/>
+      <polygon points="300,95 288,89 288,101" fill="#2ea043"/>
+      <text x="240" y="84" fill="#3fb950" font-size="12" text-anchor="middle">5V → 只往手柄里走</text>
+
+      <rect x="470" y="60" width="130" height="70" rx="10" fill="rgba(242,84,91,.12)" stroke="#f2545b" stroke-width="2" stroke-dasharray="6 4"/>
+      <text x="535" y="94" fill="#f7a1a6" font-size="12" text-anchor="middle">想从这里取电？</text>
+      <text x="535" y="112" fill="#f7a1a6" font-size="11" text-anchor="middle">✗ 手柄不输出</text>
+      <line x1="450" y1="95" x2="470" y2="95" stroke="#f2545b" stroke-width="2" stroke-dasharray="4 4"/>
+      <text x="320" y="165" fill="#7d8b98" font-size="12" text-anchor="middle">Type-C 是设备端口（UFP），不会向外部供电；只有主机/充电器那一端才会输出 VBUS。</text>
+    </svg>
+    <p class="cap">所以“顺着 Type-C 孔位”能做的只有<b>走线通道</b>，不能当电源。</p>
+  </div>
+
+  <h2>四、按键与模块的尺寸 / 重量</h2>
+  <div class="card">
+    <table>
+      <thead><tr><th>部件</th><th>建议规格</th><th>厚度</th><th>重量</th></tr></thead>
+      <tbody>
+        <tr><td>薄膜键 ×2</td><td>锅仔片/薄膜开关，或 6×6×3.5mm 轻触</td><td class="num">0.5–1.2mm</td><td class="num">≈0.6g</td></tr>
+        <tr><td>BLE 模块</td><td>XIAO nRF52840（21×17.8mm）</td><td class="num">3.5mm（去排针）</td><td class="num">≈4g</td></tr>
+        <tr><td>电池（方案A）</td><td>1S 100–150mAh 软包</td><td class="num">3–4mm</td><td class="num">3–4g</td></tr>
+        <tr><td>走线/胶/壳</td><td>30AWG 漆包线 + 3M VHB + 热缩</td><td class="num">≈1mm</td><td class="num">3–4g</td></tr>
+        <tr><td><b>合计</b></td><td>—</td><td class="num"><b>≈5mm 凸起</b></td><td class="num"><b>10–13g</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout ok">
+    <b>无感要点：</b>按键越薄越好（优先锅仔片/薄膜，别用 5mm 轻触）；模块和电池都放在<b>右侧背面靠上</b>，避免落进掌心；<b>绝对不要用磁铁固定</b>——霍尔摇杆会被磁铁影响出现漂移，用 3M VHB 双面胶。
+  </div>
+
+  <h2>五、装配顺序</h2>
+  <div class="card">
+    <ol style="margin:0 0 0 18px;padding:0">
+      <li>先把手柄翻到背面，确认右侧空白区尺寸（避开 M2 与防滑纹），纸巾擦净 → 贴 3M VHB。</li>
+      <li>薄膜键引出线焊到 XIAO 的 <code>D0</code> / <code>D1</code>（另一端接 GND），线长留 5mm 余量。</li>
+      <li>烧录固件 → 蓝牙配对 <code>ShotKeys</code> → 在记事本/截图软件里验证两个键。</li>
+      <li>把模块与电池用双面胶固定在背壳内侧，线用热熔胶点固。</li>
+      <li>外层用 0.8mm 薄壳或热缩管包一层，只露出两个按键帽。</li>
+    </ol>
+  </div>
+
+  <footer>示意图非等比，仅表达位置与关系 · 参数以实际购买的模块规格为准</footer>
+</div>
+</body>
+</html>
