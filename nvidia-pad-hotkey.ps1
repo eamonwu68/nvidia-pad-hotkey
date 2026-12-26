@@ -939,7 +939,176 @@ function Show-NameDialog([string]$title, [string]$prompt, [string]$initial, [str
     return $script:ndResult
 }
 
-# ---------- 组合键勾选小窗（新样式） ----------
+# ---------- 组合键图形化选择窗（手柄图） ----------
+# 几何：坐标基于 560 x 340 的画布
+$script:PadGeometry = @(
+    @{ Name='LB';    Kind='rect';   X=112; Y=44;  W=104; H=30; R=14; Label='LB';    FontSize=10;   Font='Segoe UI' }
+    @{ Name='RB';    Kind='rect';   X=344; Y=44;  W=104; H=30; R=14; Label='RB';    FontSize=10;   Font='Segoe UI' }
+    @{ Name='Back';  Kind='rect';   X=242; Y=112; W=42;  H=20; R=9;  Label='Back';  FontSize=7;    Font='Segoe UI' }
+    @{ Name='Start'; Kind='rect';   X=292; Y=112; W=42;  H=20; R=9;  Label='Start'; FontSize=7;    Font='Segoe UI' }
+    @{ Name='LS';    Kind='circle'; X=248; Y=170; R=26;  Label='LS';   FontSize=8.5;  Font='Segoe UI' }
+    @{ Name='RS';    Kind='circle'; X=336; Y=230; R=25;  Label='RS';   FontSize=8.5;  Font='Segoe UI' }
+    @{ Name='Up';    Kind='rect';   X=141; Y=172; W=22;  H=26; R=5;  Label='▲';    FontSize=8;    Font='Segoe UI Symbol' }
+    @{ Name='Down';  Kind='rect';   X=141; Y=208; W=22;  H=26; R=5;  Label='▼';    FontSize=8;    Font='Segoe UI Symbol' }
+    @{ Name='Left';  Kind='rect';   X=121; Y=192; W=27;  H=22; R=5;  Label='◀';    FontSize=8;    Font='Segoe UI Symbol' }
+    @{ Name='Right'; Kind='rect';   X=156; Y=192; W=27;  H=22; R=5;  Label='▶';    FontSize=8;    Font='Segoe UI Symbol' }
+    @{ Name='Y';     Kind='circle'; X=413; Y=158; R=17;  Label='Y';    FontSize=10.5; Font='Segoe UI' }
+    @{ Name='X';     Kind='circle'; X=377; Y=194; R=17;  Label='X';    FontSize=10.5; Font='Segoe UI' }
+    @{ Name='B';     Kind='circle'; X=449; Y=194; R=17;  Label='B';    FontSize=10.5; Font='Segoe UI' }
+    @{ Name='A';     Kind='circle'; X=413; Y=230; R=17;  Label='A';    FontSize=10.5; Font='Segoe UI' }
+)
+
+function Add-RoundRect($path, [float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
+    if ($r -gt ($w / 2)) { $r = $w / 2 }
+    if ($r -gt ($h / 2)) { $r = $h / 2 }
+    if ($r -le 0.1) { $path.AddRectangle((New-Object System.Drawing.RectangleF $x, $y, $w, $h)); return }
+    $d = 2 * $r
+    $path.AddArc($x, $y, $d, $d, 180, 90)
+    $path.AddArc(($x + $w - $d), $y, $d, $d, 270, 90)
+    $path.AddArc(($x + $w - $d), ($y + $h - $d), $d, $d, 0, 90)
+    $path.AddArc($x, ($y + $h - $d), $d, $d, 90, 90)
+    $path.CloseFigure()
+}
+
+function Draw-CenteredText($g, [string]$text, $font, $color, [float]$cx, [float]$cy) {
+    $sf = New-Object System.Drawing.StringFormat
+    $sf.Alignment = [System.Drawing.StringAlignment]::Center
+    $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+    $br = New-Object System.Drawing.SolidBrush $color
+    $g.DrawString($text, $font, $br, $cx, $cy, $sf)
+    $br.Dispose(); $sf.Dispose()
+}
+
+function Find-PadButtonAt([int]$x, [int]$y) {
+    foreach ($btn in $script:PadGeometry) {
+        if ($btn.Kind -eq 'circle') {
+            $dx = $x - $btn.X; $dy = $y - $btn.Y
+            if (($dx * $dx + $dy * $dy) -le (($btn.R + 2) * ($btn.R + 2))) { return $btn }
+        }
+        else {
+            if ($x -ge ($btn.X - 2) -and $x -le ($btn.X + $btn.W + 2) -and $y -ge ($btn.Y - 2) -and $y -le ($btn.Y + $btn.H + 2)) { return $btn }
+        }
+    }
+    return $null
+}
+
+function Draw-PadController($g, [int]$w, [int]$h, [int[]]$masks, [string]$hoverName) {
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+    $g.Clear([System.Drawing.Color]::White)
+
+    $ink        = [System.Drawing.Color]::FromArgb(45, 55, 72)
+    $accent     = [System.Drawing.Color]::FromArgb(46, 160, 67)
+    $accentDark = [System.Drawing.Color]::FromArgb(35, 134, 54)
+    $border     = [System.Drawing.Color]::FromArgb(188, 200, 213)
+    $bodyFill   = [System.Drawing.Color]::FromArgb(236, 241, 246)
+    $padBack    = [System.Drawing.Color]::FromArgb(219, 227, 236)
+
+    # 柔和投影
+    $shadow = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(18, 30, 41, 59))
+    $sp = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $sp.FillMode = [System.Drawing.Drawing2D.FillMode]::Winding
+    Add-RoundRect $sp 86 83 388 140 70
+    $sp.AddEllipse(56, 145, 132, 180)
+    $sp.AddEllipse(372, 145, 132, 180)
+    $g.FillPath($shadow, $sp); $sp.Dispose(); $shadow.Dispose()
+
+    # 手柄主体（圆角矩形 + 左右握把椭圆，Winding 合并为一个轮廓）
+    $body = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $body.FillMode = [System.Drawing.Drawing2D.FillMode]::Winding
+    Add-RoundRect $body 86 78 388 140 70
+    $body.AddEllipse(56, 140, 132, 180)
+    $body.AddEllipse(372, 140, 132, 180)
+    $bf = New-Object System.Drawing.SolidBrush $bodyFill
+    $g.FillPath($bf, $body); $bf.Dispose(); $body.Dispose()
+
+    # 摇杆底座圆环
+    $ringB = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(224, 231, 240))
+    $g.FillEllipse($ringB, (248 - 34), (170 - 34), 68, 68)
+    $g.FillEllipse($ringB, (336 - 33), (230 - 33), 66, 66)
+    $ringB.Dispose()
+
+    # D-pad 十字底座
+    $pfb = New-Object System.Drawing.SolidBrush $padBack
+    $dp = New-Object System.Drawing.Drawing2D.GraphicsPath
+    Add-RoundRect $dp 121 192 62 22 6
+    $g.FillPath($pfb, $dp); $dp.Dispose()
+    $dp2 = New-Object System.Drawing.Drawing2D.GraphicsPath
+    Add-RoundRect $dp2 141 172 22 62 6
+    $g.FillPath($pfb, $dp2); $dp2.Dispose()
+    $pfb.Dispose()
+
+    # 各按键
+    foreach ($btn in $script:PadGeometry) {
+        $mask = $script:ButtonMap[$btn.Name]
+        $selected = ($masks -contains $mask)
+        $hover = ($hoverName -eq $btn.Name)
+        $label = [string]$btn.Label
+
+        if ($btn.Kind -eq 'circle') {
+            $x = $btn.X - $btn.R; $y = $btn.Y - $btn.R; $d = 2 * $btn.R
+            if ($selected) {
+                $brush = New-Object System.Drawing.SolidBrush $accent
+                $pen = New-Object System.Drawing.Pen $accentDark, 2.4
+                $tcol = [System.Drawing.Color]::White
+            } elseif ($hover) {
+                $brush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(240, 250, 242))
+                $pen = New-Object System.Drawing.Pen $accent, 2.4
+                $tcol = $ink
+            } else {
+                $brush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
+                $pen = New-Object System.Drawing.Pen $border, 1.6
+                $tcol = $ink
+            }
+            $g.FillEllipse($brush, $x, $y, $d, $d)
+            $g.DrawEllipse($pen, $x, $y, $d, $d)
+            $brush.Dispose(); $pen.Dispose()
+            $font = New-Object System.Drawing.Font($btn.Font, [float]$btn.FontSize, [System.Drawing.FontStyle]::Bold)
+            Draw-CenteredText $g $label $font $tcol ([float]$btn.X) ([float]$btn.Y)
+            $font.Dispose()
+        }
+        else {
+            $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+            Add-RoundRect $path $btn.X $btn.Y $btn.W $btn.H $btn.R
+            if ($selected) {
+                $brush = New-Object System.Drawing.SolidBrush $accent
+                $pen = New-Object System.Drawing.Pen $accentDark, 2.2
+                $tcol = [System.Drawing.Color]::White
+            } elseif ($hover) {
+                $brush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(240, 250, 242))
+                $pen = New-Object System.Drawing.Pen $accent, 2.2
+                $tcol = $ink
+            } else {
+                $brush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
+                $pen = New-Object System.Drawing.Pen $border, 1.6
+                $tcol = $ink
+            }
+            $g.FillPath($brush, $path)
+            $g.DrawPath($pen, $path)
+            $brush.Dispose(); $pen.Dispose(); $path.Dispose()
+            $font = New-Object System.Drawing.Font($btn.Font, [float]$btn.FontSize, [System.Drawing.FontStyle]::Bold)
+            Draw-CenteredText $g $label $font $tcol ([float]($btn.X + $btn.W / 2)) ([float]($btn.Y + $btn.H / 2))
+            $font.Dispose()
+        }
+    }
+}
+
+function Update-ComboDialogSummary {
+    $n = $script:cdMasks.Count
+    $names = (Format-Combo $script:cdMasks).Replace('+', ' + ')
+    $script:cdTip.ForeColor = $script:Ui.Muted
+    if ($n -eq 0) {
+        $script:cdSummary.Text = '尚未选择按键'
+        $script:cdTip.Text = '请在手柄图上点击至少 2 个按键'
+    }
+    else {
+        $script:cdSummary.Text = ('已选 {0} 个：{1}' -f $n, $names)
+        if ($n -lt 2) { $script:cdTip.Text = ('还需要再选 {0} 个按键' -f (2 - $n)) }
+        elseif ($n -ge 4) { $script:cdTip.Text = '已达上限 4 个；点绿色按键可取消' }
+        else { $script:cdTip.Text = '可以再添加，或点击绿色按键取消' }
+    }
+}
+
 function Show-ComboDialog([string]$title, [int[]]$current) {
     $d = New-Object System.Windows.Forms.Form
     $d.Text = $title
@@ -950,61 +1119,93 @@ function Show-ComboDialog([string]$title, [int[]]$current) {
     $d.TopMost = $true
     $d.BackColor = $script:Ui.Bg
     $d.Font = New-UiFont 9.5
-    $d.ClientSize = New-Object System.Drawing.Size(440, 300)
+    $d.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
+    $d.ClientSize = New-Object System.Drawing.Size(720, 592)
 
-    $card = New-UiCard 12 12 416 208
-    $d.Controls.Add($card)
+    $d.Controls.Add((New-UiLabel '在手柄图上点击要组合的按键' 80 14 560 26 11.5 $true))
+    $d.Controls.Add((New-UiLabel '绿色 = 已选；再点一次取消。一个组合需要 2–4 个按键。' 80 42 560 20 8.5 $false $script:Ui.Muted))
 
-    $card.Controls.Add((New-UiLabel '按下这些键的组合时触发。选 2–4 个游戏里不会同时按到的键。' 16 10 384 22 8.5 $false $script:Ui.Muted))
+    $pad = New-Object System.Windows.Forms.Panel
+    $pad.Location = New-Object System.Drawing.Point(80, 70)
+    $pad.Size = New-Object System.Drawing.Size(560, 340)
+    $pad.BackColor = [System.Drawing.Color]::White
+    $pad.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $pad.add_Paint({
+        param($s, $e)
+        Draw-PadController $e.Graphics $s.Width $s.Height $script:cdMasks $script:cdHover
+    })
+    $d.Controls.Add($pad)
 
-    $boxes = @{}
-    $i = 0
-    foreach ($name in $script:ButtonOrder) {
-        $cb = New-Object System.Windows.Forms.CheckBox
-        $cb.Text = $name
-        $cb.Font = New-UiFont 9.5 $true
-        $cb.ForeColor = $script:Ui.Ink
-        $cb.BackColor = [System.Drawing.Color]::White
-        $cb.AutoSize = $false
-        $cb.Location = New-Object System.Drawing.Point((18 + ($i % 4) * 98), (46 + [math]::Floor($i / 4) * 38))
-        $cb.Size = New-Object System.Drawing.Size(86, 28)
-        if ($current -contains $script:ButtonMap[$name]) { $cb.Checked = $true }
-        $card.Controls.Add($cb)
-        $boxes[$name] = $cb
-        $i++
-    }
+    $summary = New-UiLabel '' 80 424 560 28 12.5 $true
+    $d.Controls.Add($summary)
+    $tip = New-UiLabel '' 80 458 560 22 8.5 $false $script:Ui.Muted
+    $d.Controls.Add($tip)
 
-    $ok = New-UiButton '确定' 96 34 'primary'
-    $ok.Location = New-Object System.Drawing.Point(224, 252)
+    $ok = New-UiButton '确定' 100 36 'primary'
+    $ok.Location = New-Object System.Drawing.Point(540, 534)
     $d.Controls.Add($ok)
-
-    $cancel = New-UiButton '取消' 96 34 'ghost'
-    $cancel.Location = New-Object System.Drawing.Point(328, 252)
+    $cancel = New-UiButton '取消' 96 36 'ghost'
+    $cancel.Location = New-Object System.Drawing.Point(432, 534)
     $d.Controls.Add($cancel)
-
     $d.AcceptButton = $ok
     $d.CancelButton = $cancel
 
-    $script:cdBoxes = $boxes
-    $script:cdResult = $null
+    $script:cdForm = $d
+    $script:cdPad = $pad
+    $script:cdSummary = $summary
+    $script:cdTip = $tip
+    $script:cdMasks = @($current)
+    $script:cdHover = ''
     $script:cdWant = $false
+    $script:cdResult = @()
 
-    $ok.add_Click({
-        $picked = @()
-        foreach ($name in $script:ButtonOrder) {
-            if ($script:cdBoxes[$name].Checked) { $picked += $script:ButtonMap[$name] }
-        }
-        if ($picked.Count -lt 2 -or $picked.Count -gt 4) {
-            [void][System.Windows.Forms.MessageBox]::Show('请选择 2–4 个按键。', '提示', 'OK', 'Warning')
+    Update-ComboDialogSummary
+
+    $pad.add_MouseClick({
+        param($s, $e)
+        $hit = Find-PadButtonAt $e.X $e.Y
+        if ($null -eq $hit) { return }
+        $mask = $script:ButtonMap[$hit.Name]
+        $list = New-Object System.Collections.ArrayList
+        foreach ($m in $script:cdMasks) { [void]$list.Add($m) }
+        if ($list.Contains($mask)) { $list.Remove($mask) }
+        elseif ($list.Count -ge 4) {
+            $script:cdTip.Text = '最多 4 个按键。点已选中的绿色按键可以取消。'
+            $script:cdTip.ForeColor = $script:Ui.Danger
             return
         }
-        $script:cdResult = $picked
+        else { [void]$list.Add($mask) }
+        $script:cdMasks = @($list)
+        Update-ComboDialogSummary
+        $s.Invalidate()
+    })
+
+    $pad.add_MouseMove({
+        param($s, $e)
+        $hit = Find-PadButtonAt $e.X $e.Y
+        $name = ''
+        if ($hit) { $name = [string]$hit.Name }
+        if ($name -ne $script:cdHover) {
+            $script:cdHover = $name
+            $s.Invalidate()
+        }
+    })
+    $pad.add_MouseLeave({ $script:cdHover = ''; $script:cdPad.Invalidate() })
+
+    $ok.add_Click({
+        $n = $script:cdMasks.Count
+        if ($n -lt 2 -or $n -gt 4) {
+            $script:cdTip.ForeColor = $script:Ui.Danger
+            if ($n -lt 2) { $script:cdTip.Text = ('还差 {0} 个按键：一个组合至少需要 2 个键。' -f (2 - $n)) }
+            else { $script:cdTip.Text = '最多只能选 4 个按键。' }
+            return
+        }
+        $script:cdResult = @($script:cdMasks)
         $script:cdWant = $true
         $script:cdForm.Close()
     })
     $cancel.add_Click({ $script:cdWant = $false; $script:cdForm.Close() })
 
-    $script:cdForm = $d
     [void]$d.ShowDialog()
     $d.Dispose()
     if (-not $script:cdWant) { return $null }
@@ -1127,7 +1328,7 @@ function Show-SettingsForm {
     $badge.BackColor = $script:Ui.HeaderBg
     $header.Controls.Add($badge)
 
-    $ver = New-UiLabel 'v1.1' 808 20 68 26 9 $false $script:Ui.HeaderSub
+    $ver = New-UiLabel 'v1.1.1' 808 20 68 26 9 $false $script:Ui.HeaderSub
     $ver.TextAlign = 'MiddleRight'
     $ver.BackColor = $script:Ui.HeaderBg
     $header.Controls.Add($ver)
